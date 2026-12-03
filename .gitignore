@@ -1,0 +1,4 @@
+data/rooms/*.json
+!data/rooms/.gitkeep
+*.zip
+.DS_Store

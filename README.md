@@ -1,53 +1,54 @@
-# Spelljammer Multiplayer Ship Console — V6 Custom Systems Combat Intel + Targeted Systems
+# Spelljammer Multiplayer Console — V6 Custom Systems Combat + Intelligence
 
-A mobile-first, shared console for a Spelljammer crew. The server is authoritative and uses only Node.js built-ins; there is no dependency installation step.
+A dependency-free Node.js multiplayer ship console designed for a DM host and phone-based crew stations.
+
+## This update
+
+- **Enemy system intelligence:** the DM can independently reveal enemy Hull, Shields, AC, Weapons, and Systems to the Lookout.
+- **Percentage-only telemetry:** revealed Hull, Shields, and every enemy system are transmitted to the Lookout as percentages. Exact current/max HP remains in the DM payload only. Unrevealed fields display `CLASSIFIED`.
+- **Player ship upgrade bonuses:** upgrades now have separate **To Hit bonus** and **+Damage bonus** cells in addition to Hull and Shield bonuses. The totals apply to every player-ship weapon.
+- **Cardinal headings:** the Pilot heading selector uses `N, NE, E, SE, S, SW, W, NW` instead of degrees/numbers.
+
+## Preserved gameplay
+
+- Live rooms, role changes, private Captain orders, acknowledgements, rounds, and phases.
+- Pilot speed is limited by Helm integrity: 100% → 8, 75% → 6, 50% → 4, 25% → 2, 0% → 0.
+- Speed and maneuver To Hit modifiers are combined with upgrade bonuses.
+- Weapon Controls removes one damage die for every complete 25% integrity lost; flat modifiers and upgrade damage remain.
+- Directional Front/Port/Starboard firing, target selection, rolled-damage prompt, ammunition, and empty-magazine reload.
+- Exact system HP is DM-only. Total hull is the sum of system HP. Shields absorb damage before the selected system unless bypassed.
+- Engineer repairs spend one supply and restore up to 10 HP.
+- Automatic Green/Yellow/Red alerts.
+- Enemy systems, Created Ships templates, campaign export/import, and on-disk room autosaves.
 
 ## Start
 
-Requires Node.js 20 or newer.
+Requires **Node.js 20 or newer**. There are no external packages to install.
 
 ```bash
 npm start
 ```
 
-Open `http://localhost:3000`. The DM creates a room and shares its five-character code. For remote players, deploy this folder to Render using the included `render.yaml` or use the included Dockerfile.
+Open:
 
-## New firing sequence
+```text
+http://localhost:3000
+```
 
-The Gunner must:
-
-1. Select an enemy ship.
-2. Press **Fire** on an eligible weapon.
-3. Select one of that enemy's systems.
-4. Only then enter the rolled damage.
-
-The server rejects missing or mismatched target systems. Shields absorb damage first; remaining damage is applied to the selected system. The combat log records the weapon, enemy, selected system, and shield/system damage.
-
-## Included features
-
-- Separate Captain, Pilot, Gunner, Engineer, Lookout, Enemies, Created Ships and DM stations.
-- Pilot heading, speed and maneuver selection with To Hit modifiers.
-- Helm integrity limits maximum speed from 8 down by 2 per 25% lost.
-- Cardinal headings: N, NE, E, SE, S, SW, W, NW.
-- Directional Front/Port/Starboard weapons and engagement-side restrictions.
-- Weapon dice decrease by one per complete 25% Weapon Controls integrity lost; flat modifiers remain.
-- Player upgrades for To Hit, +Damage and shields.
-- Gunner ammunition and reload-at-zero flow.
-- Engineer repairs: one supply restores up to 10 hull/system HP.
-- Player and enemy system HP; total hull is the sum of systems.
-- Automatic Green/Yellow/Red alerts.
-- Lookout disclosures independently control hull, shields, AC, weapons and systems; disclosed integrity is shown as percentages, while undisclosed data is CLASSIFIED.
-- Enemy template library with independent encounter copies.
-- Private Captain orders with acknowledgement/completion.
-- DM save/load/new ship and local browser backup.
-- Server-side role permissions and enemy-stat filtering.
-
-## Notes
-
-Active rooms live in server memory. Use **Save Ship** at the end of a session and **Load Ship** next time. A server restart ends live room codes but does not affect downloaded save files.
+The DM creates a room and shares the five-character room code. Players can join from the same network using the host computer's LAN address, or from elsewhere when deployed to a public Node host.
 
 ## Test
 
 ```bash
 npm test
 ```
+
+## Persistence and privacy
+
+Each room is saved to `data/rooms/<CODE>.json` after every successful action. Download campaign saves from DM Control. The DM PIN is intended for a trusted private game group; it is stored with the local room file and is not a substitute for production identity management.
+
+Role-specific views are generated on the server. Lookout telemetry never contains exact enemy Hull, Shield, or system current/max values. Other player roles receive enemy condition estimates only.
+
+## Deployment
+
+A `Dockerfile` and `render.yaml` are included. Persistent room files require a persistent disk on the hosting platform; without one, active data may be lost when a free instance restarts. Download campaign saves between sessions when using ephemeral hosting.
