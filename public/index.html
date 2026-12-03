@@ -1,18 +1,26 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#111827">
-  <meta name="description" content="Multiplayer Spelljammer ship console">
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/styles.css">
-  <title>Spelljammer Ship Console</title>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#07111d"><title>Spelljammer Ship Console</title>
+  <link rel="manifest" href="manifest.json"><link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <noscript>This console requires JavaScript.</noscript>
-  <main id="root" aria-live="polite"></main>
-  <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/app.js" defer></script>
-</body>
-</html>
+<div id="toast" role="status" aria-live="polite"></div>
+<section id="gate" class="gate">
+  <div class="brand"><div class="sigil">✦</div><p>TACTICAL LINK</p><h1>Spelljammer<br>Ship Console</h1><p class="muted">One shared ship. Every station live.</p></div>
+  <div class="gate-grid">
+    <form id="createForm" class="panel"><h2>Host a vessel</h2><label>Your name<input name="name" required value="Dungeon Master"></label><label>Ship name<input name="shipName" required value="Astral Wren"></label><label>DM PIN<input name="pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="4 digits"></label><button class="primary">Create room</button></form>
+    <form id="joinForm" class="panel"><h2>Join the crew</h2><label>Your name<input name="name" required></label><label>Room code<input name="code" required maxlength="5" class="code" autocapitalize="characters"></label><label>Station<select name="role"><option>Captain</option><option>Pilot</option><option>Gunner</option><option>Engineer</option><option>Lookout</option><option>DM</option></select></label><label class="pinrow">DM PIN<input name="pin" inputmode="numeric" maxlength="4"></label><button class="primary">Join room</button></form>
+  </div>
+</section>
+<main id="app" hidden>
+<header class="topbar"><div><span class="eyebrow">VESSEL</span><h1 id="shipName">—</h1></div><div class="room-pill">ROOM <strong id="roomCode">—</strong></div><div class="header-actions"><label>Station<select id="roleSelect"><option>Captain</option><option>Pilot</option><option>Gunner</option><option>Engineer</option><option>Lookout</option></select></label><button id="leaveBtn" class="ghost">Leave</button></div></header>
+<section id="kpis" class="kpis"></section>
+<nav id="tabs" class="tabs" aria-label="Stations"></nav>
+<div id="view"></div>
+</main>
+<dialog id="fireDialog"><form method="dialog" id="fireForm"><div class="modal-head"><span class="eyebrow">FIRE CONTROL</span><button value="cancel" class="icon">×</button></div><h2 id="fireTitle">Targeting solution</h2><div id="fireStep"></div></form></dialog>
+<dialog id="jsonDialog"><form method="dialog"><div class="modal-head"><h2>Load campaign</h2><button value="cancel" class="icon">×</button></div><label>Choose a JSON save<input id="jsonFile" type="file" accept="application/json,.json"></label></form></dialog>
+<script src="app.js"></script>
+</body></html>
