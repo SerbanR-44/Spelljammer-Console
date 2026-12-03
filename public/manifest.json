@@ -1,9 +1,0 @@
-{
-  "name": "Spelljammer Multiplayer Console",
-  "short_name": "Spelljammer",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#06101b",
-  "theme_color": "#08111d",
-  "description": "Live multiplayer ship stations for a Spelljammer campaign."
-}
