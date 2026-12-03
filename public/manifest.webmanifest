@@ -1,9 +1,0 @@
-{
-  "name": "Spelljammer Ship Console",
-  "short_name": "Ship Console",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#07111f",
-  "theme_color": "#111827",
-  "icons": []
-}
