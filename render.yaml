@@ -1,11 +1,11 @@
 services:
   - type: web
-    name: spelljammer-console
+    name: spelljammer-ship-console
     runtime: node
     plan: free
     buildCommand: ""
     startCommand: npm start
-    healthCheckPath: /health
+    healthCheckPath: /
     envVars:
       - key: NODE_VERSION
         value: 20
