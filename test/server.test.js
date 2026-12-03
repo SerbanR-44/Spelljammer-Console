@@ -76,7 +76,7 @@ test('live API enforces Helm speed options, attack modifiers, automatic alerts, 
   const { roomCode, clientId: dmId, pin } = created.data;
   const pilot = await request(`/api/rooms/${roomCode}/join`, { method: 'POST', body: JSON.stringify({ name: 'Pilot', role: 'Pilot' }) });
 
-  let pilotAction = await request(`/api/rooms/${roomCode}/action`, { method: 'POST', body: JSON.stringify({ clientId: pilot.data.clientId, type: 'ship.pilot', payload: { heading: 0, speed: 4, maneuver: 'Evasive Action', engagementSide: 'Front' } }) });
+  let pilotAction = await request(`/api/rooms/${roomCode}/action`, { method: 'POST', body: JSON.stringify({ clientId: pilot.data.clientId, type: 'ship.pilot', payload: { heading: 'N', speed: 4, maneuver: 'Evasive Action', engagementSide: 'Front' } }) });
   assert.equal(pilotAction.response.status, 200);
   let pilotState = await request(`/api/rooms/${roomCode}/state?clientId=${pilot.data.clientId}`);
   assert.equal(pilotState.data.ship.attackModifier.total, -3);
@@ -87,7 +87,7 @@ test('live API enforces Helm speed options, attack modifiers, automatic alerts, 
   await request(`/api/rooms/${roomCode}/action`, { method: 'POST', body: JSON.stringify({ clientId: dmId, pin, type: 'dm.setSystem', payload: { systemId: helm.id, current: 20 } }) });
   pilotState = await request(`/api/rooms/${roomCode}/state?clientId=${pilot.data.clientId}`);
   assert.equal(pilotState.data.ship.limits.maxSpeed, 4);
-  pilotAction = await request(`/api/rooms/${roomCode}/action`, { method: 'POST', body: JSON.stringify({ clientId: pilot.data.clientId, type: 'ship.pilot', payload: { heading: 0, speed: 5, maneuver: 'Hold Course', engagementSide: 'Front' } }) });
+  pilotAction = await request(`/api/rooms/${roomCode}/action`, { method: 'POST', body: JSON.stringify({ clientId: pilot.data.clientId, type: 'ship.pilot', payload: { heading: 'N', speed: 5, maneuver: 'Hold Course', engagementSide: 'Front' } }) });
   assert.equal(pilotAction.response.status, 400);
   assert.match(pilotAction.data.error, /Helm integrity limits speed/);
 
@@ -106,4 +106,28 @@ test('live API enforces Helm speed options, attack modifiers, automatic alerts, 
   const updatedEnemy = dmState.data.enemies.find(item => item.id === enemy.id);
   assert.equal(updatedEnemy.systemDamageTarget, targetSystem.id);
   assert.equal(updatedEnemy.systems.find(item => item.id === targetSystem.id).current, 1);
+});
+
+test('live API keeps exact enemy HP DM-only and applies player upgrade bonuses', async () => {
+  const created = await request('/api/rooms', { method: 'POST', body: JSON.stringify({ name: 'DM4', shipName: 'Intel Ship', pin: '1122' }) });
+  const { roomCode, clientId: dmId, pin } = created.data;
+  const lookout = await request(`/api/rooms/${roomCode}/join`, { method: 'POST', body: JSON.stringify({ name: 'Scout', role: 'Lookout' }) });
+
+  await request(`/api/rooms/${roomCode}/action`, { method: 'POST', body: JSON.stringify({ clientId: dmId, pin, type: 'dm.addUpgrade', payload: { name: 'Arcane Focus', toHitBonus: 2, damageBonus: 3, hullBonus: 0, shieldBonus: 0 } }) });
+  await request(`/api/rooms/${roomCode}/action`, { method: 'POST', body: JSON.stringify({ clientId: dmId, pin, type: 'dm.addEnemy', payload: { name: 'Hidden Systems', maxHull: 100, maxShields: 20 } }) });
+  let dmState = await request(`/api/rooms/${roomCode}/state?clientId=${dmId}&pin=${pin}`);
+  const enemy = dmState.data.enemies.find(item => item.name === 'Hidden Systems');
+  for (const field of ['hull', 'shields', 'systems']) {
+    const toggled = await request(`/api/rooms/${roomCode}/action`, { method: 'POST', body: JSON.stringify({ clientId: dmId, pin, type: 'dm.toggleDisclosure', payload: { enemyId: enemy.id, field, value: true } }) });
+    assert.equal(toggled.response.status, 200);
+  }
+
+  const lookoutState = await request(`/api/rooms/${roomCode}/state?clientId=${lookout.data.clientId}`);
+  const intel = lookoutState.data.enemies.find(item => item.id === enemy.id);
+  assert.deepEqual(intel.hull, { percentage: 100 });
+  assert.deepEqual(intel.shields, { percentage: 100 });
+  assert.equal('current' in intel.systems[0], false);
+  assert.equal('max' in intel.systems[0], false);
+  assert.equal(lookoutState.data.ship.attackModifier.upgradeModifier, 2);
+  assert.equal(lookoutState.data.ship.weapons[0].effectiveDice, '4d10+6');
 });

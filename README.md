@@ -1,6 +1,15 @@
-# Spelljammer Multiplayer Console — V6 Custom Systems Combat Update
+# Spelljammer Multiplayer Console — V6 Custom Systems Combat Intel
 
 A dependency-free Node.js multiplayer console for a DM and remote players.
+
+## Combat intelligence update
+
+- The DM can reveal enemy **Hull, Shields, AC, Weapons, and Systems independently** to the Lookout.
+- Revealed enemy Hull, Shields, and Systems are percentage-only. Exact current and maximum HP remain server-filtered and DM-only.
+- Undisclosed intelligence displays as **CLASSIFIED**.
+- Player-ship upgrades now have separate **To Hit**, **+Damage**, **Hull**, and **Shield** bonuses.
+- To Hit upgrade bonuses combine with Pilot speed and maneuver modifiers. Damage bonuses apply to every player weapon after Weapon Controls has reduced its damage dice.
+- Pilot headings use **N, NE, E, SE, S, SW, W, NW**. Numeric headings in older imported saves are converted automatically.
 
 ## Combat update
 
@@ -48,7 +57,7 @@ The default systems total 240 hull:
 - One weapon die lost per complete 25% of Weapon Controls integrity lost; flat modifiers remain
 - Engineer repairs: one supply restores up to 10 HP
 - Enemy condition estimates for ordinary roles
-- Separate Lookout disclosure switches for Hull, Shields, AC, and Weapons
+- Separate Lookout disclosure switches for Hull, Shields, AC, Weapons, and Systems
 - Reusable Created Ships library
 - Player and enemy management, weapons, upgrades, save/load, New Ship, and browser autosave
 - Render Blueprint, Dockerfile, and installable web-app shell
@@ -74,7 +83,7 @@ Open `http://localhost:3000`.
 npm test
 ```
 
-Tests cover aggregate player and enemy hull calculations, directed damage, shield bypass, system editing, privacy redaction, repairs, weapon scaling, speed/maneuver attack modifiers, Helm speed limits, automatic alerts, Lookout disclosures, old-save migration, and live API authorization.
+Tests cover aggregate player and enemy hull calculations, directed damage, shield bypass, system editing, privacy redaction, repairs, weapon scaling, speed/maneuver/upgrade attack modifiers, upgrade damage bonuses, Helm speed limits, automatic alerts, percentage-based Lookout disclosures, cardinal-heading migration, old-save migration, and live API authorization.
 
 ## Hosting
 
@@ -93,4 +102,4 @@ docker run --rm -p 3000:3000 spelljammer-console
 
 ## Save compatibility
 
-When a save with the older single `ship.hull` value is loaded, the server migrates it into the five default systems while preserving the prior overall hull percentage. Older enemy ships with a single hull value are likewise migrated into enemy systems. New saves use schema version 10.
+When a save with the older single `ship.hull` value is loaded, the server migrates it into the five default systems while preserving the prior overall hull percentage. Older enemy ships with a single hull value are likewise migrated into enemy systems. Numeric headings are converted to the nearest cardinal/intercardinal heading. New saves use schema version 11.

@@ -1,8 +1,8 @@
 {
-  "name": "spelljammer-multiplayer-console-v6-custom-systems-combat",
-  "version": "10.0.0",
+  "name": "spelljammer-multiplayer-console-v6-custom-systems-combat-intel",
+  "version": "11.0.0",
   "private": true,
-  "description": "Dependency-free multiplayer Spelljammer console with maneuver attack modifiers and player/enemy subsystem damage",
+  "description": "Dependency-free multiplayer Spelljammer console with percentage-based enemy intelligence, combat upgrades, and cardinal headings",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

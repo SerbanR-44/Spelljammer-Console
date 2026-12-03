@@ -14,6 +14,8 @@ const {
   helmLimits,
   speedToHit,
   attackModifier,
+  addDamageBonus,
+  normalizeHeading,
   automaticAlert,
   stateForViewer,
   normalizeEnemy,
@@ -97,17 +99,21 @@ test('all weapons lose one die per complete 25 percent Weapon Controls loss', ()
   assert.equal(scaledWeaponDice('2d10', 50), null);
 });
 
-test('enemy exact data is filtered unless individually disclosed to Lookout', () => {
+test('enemy health and systems are independently disclosed to Lookout as percentages only', () => {
   const state = defaultState('TEST7');
   const enemy = normalizeEnemy({ name: 'Nightspider', maxHull: 120, maxShields: 30, ac: 17, weapons: [{ name: 'Beam', dice: '2d8' }] });
   enemy.disclose.hull = true;
+  enemy.disclose.systems = true;
   state.enemies.push(enemy);
   const lookout = stateForViewer(state, { clientId: 'l1', role: 'Lookout', isDM: false }).enemies[0];
   const gunner = stateForViewer(state, { clientId: 'g1', role: 'Gunner', isDM: false }).enemies[0];
-  assert.deepEqual(lookout.hull, { current: 120, max: 120 });
+  assert.deepEqual(lookout.hull, { percentage: 100 });
   assert.equal(lookout.shields, 'CLASSIFIED');
   assert.equal(lookout.ac, 'CLASSIFIED');
   assert.equal(lookout.weapons, 'CLASSIFIED');
+  assert.equal(lookout.systems[0].percentage, 100);
+  assert.equal('current' in lookout.systems[0], false);
+  assert.equal('max' in lookout.systems[0], false);
   assert.equal('hull' in gunner, false);
   assert.equal(gunner.condition, 'Pristine');
 });
@@ -124,12 +130,30 @@ test('speed and maneuver produce the requested cumulative to-hit modifier', () =
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 8].map(speedToHit), [3, 2, 1, 0, -1, -2, -3, -4, -5]);
   state.ship.speed = 2;
   state.ship.maneuver = 'Hold Course';
-  assert.deepEqual(attackModifier(state), { speed: 2, maneuver: 'Hold Course', speedModifier: 1, maneuverModifier: 2, total: 3 });
+  assert.deepEqual(attackModifier(state), { speed: 2, maneuver: 'Hold Course', speedModifier: 1, maneuverModifier: 2, upgradeModifier: 0, total: 3 });
   state.ship.speed = 4;
   state.ship.maneuver = 'Evasive Action';
   assert.equal(attackModifier(state).total, -3);
   state.ship.maneuver = 'Ram';
   assert.equal(attackModifier(state).total, -1);
+});
+
+test('player upgrades add to-hit and damage while preserving reduced weapon dice', () => {
+  const state = defaultState('UPGRADE');
+  state.ship.upgrades.push({ id: 'u1', name: 'Arcane Focus', toHitBonus: 2, damageBonus: 4, hullBonus: 0, shieldBonus: 0 });
+  state.ship.speed = 2;
+  state.ship.maneuver = 'Hold Course';
+  assert.equal(attackModifier(state).total, 5);
+  assert.equal(addDamageBonus(scaledWeaponDice('4d10+3', 50), 4), '2d10+7');
+});
+
+test('cardinal headings replace numeric headings and imported values are converted', () => {
+  assert.equal(defaultState('HEAD').ship.heading, 'N');
+  assert.equal(normalizeHeading(0), 'N');
+  assert.equal(normalizeHeading(45), 'NE');
+  assert.equal(normalizeHeading(181), 'S');
+  const migrated = migrateSavedState({ ship: { heading: 270 } }, 'HEAD2', []);
+  assert.equal(migrated.ship.heading, 'W');
 });
 
 test('Helm integrity reduces maximum speed by two per complete 25 percent lost', () => {

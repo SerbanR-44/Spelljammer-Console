@@ -7,6 +7,7 @@ const {
   ROLES,
   MOUNTS,
   MANEUVERS,
+  HEADINGS,
   id,
   integer,
   defaultState,
@@ -23,6 +24,8 @@ const {
   weaponIntegrity,
   helmLimits,
   attackModifier,
+  normalizeHeading,
+  headingDegrees,
   syncDerivedState,
   normalizeEnemy,
   normalizeWeapon,
@@ -122,8 +125,11 @@ function applyAction(room, viewer, type, payload = {}) {
     case 'ship.pilot': {
       requireRole(viewer, ['Pilot', 'Captain']);
       const limits = helmLimits(state);
-      const heading = integer(payload.heading, 0, 359);
-      const turn = Math.abs((((heading - state.ship.heading) % 360) + 540) % 360 - 180);
+      if (!HEADINGS.includes(String(payload.heading || '').toUpperCase())) throw new Error('Select a valid heading.');
+      const heading = normalizeHeading(payload.heading);
+      const headingAngle = headingDegrees(heading);
+      const previousAngle = headingDegrees(state.ship.heading);
+      const turn = Math.abs((((headingAngle - previousAngle) % 360) + 540) % 360 - 180);
       if (turn > limits.maxTurn) throw new Error(`Helm integrity limits one maneuver to ${limits.maxTurn}°.`);
       const speed = integer(payload.speed, 0, 8);
       if (speed > limits.maxSpeed) throw new Error(`Helm integrity limits speed to ${limits.maxSpeed}.`);
@@ -137,7 +143,7 @@ function applyAction(room, viewer, type, payload = {}) {
       }
       const attack = attackModifier(state);
       const signed = attack.total >= 0 ? `+${attack.total}` : String(attack.total);
-      addLog(state, `${actor.name} selected ${attack.maneuver}, heading ${heading}°, speed ${speed}, ${state.ship.engagementSide} engagement. Weapons are ${signed} to hit.`, true);
+      addLog(state, `${actor.name} selected ${attack.maneuver}, heading ${heading}, speed ${speed}, ${state.ship.engagementSide} engagement. Weapons are ${signed} to hit.`, true);
       break;
     }
     case 'ship.engagement': {
@@ -270,7 +276,15 @@ function applyAction(room, viewer, type, payload = {}) {
     case 'dm.addUpgrade': {
       requireDM(viewer);
       const system = findSystem(state.ship, payload.systemId) || state.ship.systems[0];
-      const upgrade = { id: id('upgrade'), name: sanitizeName(payload.name, 'Upgrade'), hullBonus: integer(payload.hullBonus, 0, 99999), shieldBonus: integer(payload.shieldBonus, 0, 99999), systemId: system.id };
+      const upgrade = {
+        id: id('upgrade'),
+        name: sanitizeName(payload.name, 'Upgrade'),
+        toHitBonus: integer(payload.toHitBonus, 0, 99999),
+        damageBonus: integer(payload.damageBonus, 0, 99999),
+        hullBonus: integer(payload.hullBonus, 0, 99999),
+        shieldBonus: integer(payload.shieldBonus, 0, 99999),
+        systemId: system.id
+      };
       system.max += upgrade.hullBonus;
       system.current += upgrade.hullBonus;
       state.ship.shields.max += upgrade.shieldBonus;
@@ -392,7 +406,7 @@ function applyAction(room, viewer, type, payload = {}) {
       requireDM(viewer);
       const enemy = state.enemies.find(item => item.id === payload.enemyId);
       if (!enemy) throw new Error('Enemy not found.');
-      if (!['hull', 'shields', 'ac', 'weapons'].includes(payload.field)) throw new Error('Invalid disclosure field.');
+      if (!['hull', 'shields', 'ac', 'weapons', 'systems'].includes(payload.field)) throw new Error('Invalid disclosure field.');
       enemy.disclose[payload.field] = Boolean(payload.value);
       break;
     }
