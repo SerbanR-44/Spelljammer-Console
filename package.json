@@ -1,6 +1,6 @@
 {
   "name": "spelljammer-multiplayer-console",
-  "version": "6.3.0",
+  "version": "6.3.1",
   "private": true,
   "description": "Real-time multiplayer Spelljammer ship console with random subsystem damage and upgradeable ammunition capacity.",
   "main": "server.js",

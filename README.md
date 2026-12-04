@@ -1,8 +1,17 @@
-# Spelljammer Multiplayer Console — Engineer & Ammo Capacity Update
+# Spelljammer Multiplayer Console — Room Creation Fix
 
 A dependency-free Node.js 20 multiplayer ship console. The server is authoritative and synchronizes crew stations through WebSockets.
 
 ## What changed
+
+### Room creation reliability
+
+- **Create command room** now waits for the ship network connection instead of failing when clicked while the WebSocket is still opening.
+- The lobby shows a live **online / connecting / offline** network indicator.
+- Connection and server errors are shown directly in the lobby instead of inside the still-hidden console.
+- Create and Join buttons lock while a request is running, preventing duplicate room requests.
+- Interrupted requests are rejected cleanly and the client reconnects automatically.
+- The PWA cache version was advanced so an installed or previously opened console receives the corrected client code.
 
 ### Engineer tab layout
 
@@ -41,7 +50,7 @@ The DM creates a room and shares the five-character code. Players can join as Ca
 npm test
 ```
 
-The automated tests cover maximum-ammo upgrades, reloading, capacity reduction, save normalization, random system damage, weapon-control damage scaling, Engineer repairs and layout, privacy filtering, Lookout disclosure, and HTTP startup.
+The automated tests cover a real WebSocket room-creation handshake, maximum-ammo upgrades, reloading, capacity reduction, save normalization, random system damage, weapon-control damage scaling, Engineer repairs and layout, privacy filtering, Lookout disclosure, and HTTP startup.
 
 ## Deploy to Render
 

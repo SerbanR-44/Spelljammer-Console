@@ -7,24 +7,59 @@
   const pct = n => `${Math.max(0, Math.min(100, Math.round(Number(n) || 0)))}%`;
   const id = prefix => `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
 
-  const ui = { room: null, tab: 'bridge', selectedEnemy: null, socket: null, requests: new Map(), isDm: false };
+  const ui = { room: null, tab: 'bridge', selectedEnemy: null, socket: null, requests: new Map(), isDm: false, reconnectTimer: null };
   const tabDefs = {
     bridge: ['Bridge', 'captain'], pilot: ['Pilot', 'pilot'], gunner: ['Gunner', 'gunner'], engineer: ['Engineer', 'engineer'],
     lookout: ['Lookout', 'lookout'], enemies: ['Enemies', 'all'], workshop: ['DM Workshop', 'dm'], templates: ['Created Ships', 'dm'], saves: ['Saves', 'dm'], log: ['Log', 'all']
   };
 
   function toast(message, error = false) {
+    if (!$('#lobby').classList.contains('hidden')) {
+      const lobbyMessage = $('#lobby-message');
+      lobbyMessage.textContent = message;
+      lobbyMessage.className = error ? 'lobby-error' : 'muted';
+      clearTimeout(toast.lobbyTimer);
+      toast.lobbyTimer = setTimeout(() => { lobbyMessage.textContent = ''; lobbyMessage.className = 'muted'; }, error ? 8000 : 3800);
+      return;
+    }
     const el = $('#toast'); el.textContent = message; el.className = `toast${error ? ' error' : ''}`;
     clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.add('hidden'), 3800);
   }
 
+  function setConnection(state, text) {
+    const lobby = $('#lobby-connection');
+    if (lobby) { lobby.textContent = text; lobby.className = `chip ${state}`; }
+    const consoleChip = $('#connection');
+    if (consoleChip) { consoleChip.textContent = text.replace('Ship network ', ''); consoleChip.className = `chip ${state}`; }
+  }
+
+  function rejectPending(message) {
+    for (const pending of ui.requests.values()) pending.reject(new Error(message));
+    ui.requests.clear();
+  }
+
   function connect() {
+    if (ui.socket && (ui.socket.readyState === WebSocket.OPEN || ui.socket.readyState === WebSocket.CONNECTING)) return;
+    if (!['http:', 'https:'].includes(location.protocol)) {
+      setConnection('red', 'Ship network unavailable');
+      toast('Open the console from the address shown by npm start, not directly from the extracted folder.', true);
+      return;
+    }
+    clearTimeout(ui.reconnectTimer);
+    setConnection('warning', 'Connecting to ship network…');
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ui.socket = new WebSocket(`${protocol}//${location.host}/ws`);
-    ui.socket.addEventListener('open', () => { $('#connection').textContent = 'Online'; $('#connection').className = 'chip good'; });
-    ui.socket.addEventListener('close', () => { $('#connection').textContent = 'Offline'; $('#connection').className = 'chip red'; setTimeout(connect, 1800); });
+    try { ui.socket = new WebSocket(`${protocol}//${location.host}/ws`); }
+    catch (error) { setConnection('red', 'Ship network unavailable'); toast(error.message || 'Could not connect to the ship network.', true); ui.reconnectTimer = setTimeout(connect, 1800); return; }
+    ui.socket.addEventListener('open', () => { setConnection('good', 'Ship network online'); });
+    ui.socket.addEventListener('error', () => { setConnection('red', 'Ship network unavailable'); });
+    ui.socket.addEventListener('close', () => {
+      setConnection('red', 'Ship network offline');
+      rejectPending('The ship network disconnected. Please try again.');
+      ui.reconnectTimer = setTimeout(connect, 1800);
+    });
     ui.socket.addEventListener('message', event => {
-      const message = JSON.parse(event.data);
+      let message;
+      try { message = JSON.parse(event.data); } catch { toast('The server sent an invalid response.', true); return; }
       if (message.type === 'reply') {
         const pending = ui.requests.get(message.requestId); if (!pending) return;
         ui.requests.delete(message.requestId); message.ok ? pending.resolve(message) : pending.reject(new Error(message.error));
@@ -34,9 +69,26 @@
     });
   }
 
-  function request(type, payload = {}) {
+  function waitForConnection(timeout = 12000) {
+    if (ui.socket?.readyState === WebSocket.OPEN) return Promise.resolve();
+    connect();
     return new Promise((resolve, reject) => {
-      if (!ui.socket || ui.socket.readyState !== WebSocket.OPEN) return reject(new Error('The ship network is offline.'));
+      const socket = ui.socket;
+      if (!socket) return reject(new Error('The ship network could not be started.'));
+      const finish = error => { clearTimeout(timer); socket.removeEventListener('open', onOpen); socket.removeEventListener('close', onClose); error ? reject(error) : resolve(); };
+      const onOpen = () => finish();
+      const onClose = () => finish(new Error('The ship network is offline. Check that the server is running.'));
+      const timer = setTimeout(() => finish(new Error('Could not connect to the ship network. Check that the server is running, then try again.')), timeout);
+      socket.addEventListener('open', onOpen, { once: true });
+      socket.addEventListener('close', onClose, { once: true });
+      if (socket.readyState === WebSocket.OPEN) finish();
+      else if (socket.readyState === WebSocket.CLOSED) finish(new Error('The ship network is offline. Check that the server is running.'));
+    });
+  }
+
+  async function request(type, payload = {}) {
+    await waitForConnection();
+    return new Promise((resolve, reject) => {
       const requestId = id('req'); ui.requests.set(requestId, { resolve, reject });
       ui.socket.send(JSON.stringify({ type, requestId, ...payload }));
       setTimeout(() => { if (ui.requests.delete(requestId)) reject(new Error('The server did not answer in time.')); }, 12000);
@@ -56,12 +108,16 @@
   function roleDefault(role) { return ({ captain: 'bridge', pilot: 'pilot', gunner: 'gunner', engineer: 'engineer', lookout: 'lookout' }[role] || 'enemies'); }
 
   $('#create-form').addEventListener('submit', async event => {
-    event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget));
+    event.preventDefault(); const form = event.currentTarget, button = $('button[type=submit]', form), data = Object.fromEntries(new FormData(form));
+    button.disabled = true; button.textContent = 'Creating room…';
     try { enterRoom(await request('room:create', data), true); } catch (error) { toast(error.message, true); }
+    finally { button.disabled = false; button.textContent = 'Create command room'; }
   });
   $('#join-form').addEventListener('submit', async event => {
-    event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget));
+    event.preventDefault(); const form = event.currentTarget, button = $('button[type=submit]', form), data = Object.fromEntries(new FormData(form));
+    button.disabled = true; button.textContent = 'Joining ship…';
     try { enterRoom(await request('room:join', data), data.role === 'dm'); } catch (error) { toast(error.message, true); }
+    finally { button.disabled = false; button.textContent = 'Join ship'; }
   });
   $('#join-form select[name=role]').addEventListener('change', event => $('.dm-pin').classList.toggle('hidden', event.target.value !== 'dm'));
   $('#role-select').addEventListener('change', async event => { await act({ action: 'role:change', role: event.target.value }); ui.tab = roleDefault(event.target.value); render(); });
