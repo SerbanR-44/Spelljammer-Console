@@ -1,48 +1,59 @@
 # Spelljammer Multiplayer Console — Room Creation Fix
 
-A dependency-free Node.js 20 multiplayer ship console. The server is authoritative and synchronizes crew stations through WebSockets.
+This replacement keeps the multiplayer ship-console feature set while changing the network path that caused **Create command room** to appear unresponsive.
 
 ## What changed
 
-### Room creation reliability
+- Room creation and all commands use normal **HTTPS requests**.
+- Live updates use **Server-Sent Events (SSE)** with automatic reconnection.
+- The lobby immediately shows **Contacting the server**, success, timeout, or the exact server error.
+- Create and Join buttons lock while a request is running, preventing duplicate rooms.
+- The app uses relative `/api/...` addresses, so the same build works on localhost and Render.
+- The service worker uses network-first loading and a new cache name to prevent an old client from being reused.
 
-- **Create command room** now waits for the ship network connection instead of failing when clicked while the WebSocket is still opening.
-- The lobby shows a live **online / connecting / offline** network indicator.
-- Connection and server errors are shown directly in the lobby instead of inside the still-hidden console.
-- Create and Join buttons lock while a request is running, preventing duplicate room requests.
-- Interrupted requests are rejected cleanly and the client reconnects automatically.
-- The PWA cache version was advanced so an installed or previously opened console receives the corrected client code.
-
-### Engineer tab layout
-
-- The Engineer station is a dedicated, correctly positioned tab.
-- The systems list is the primary panel and remains visible instead of being clipped by the action sidebar.
-- Desktop uses a wide systems column with a damage-control sidebar.
-- Tablet stacks the panels, with systems first.
-- Phone uses a fixed bottom station bar and a single-column systems list.
-- Players see system integrity percentages and conditions; the DM sees exact HP.
-
-### Maximum ammunition
-
-- Every player weapon has a **base maximum ammo** set when the DM installs it.
-- Every weapon card shows **current / effective maximum ammo**.
-- The DM upgrade form has a **Max ammo / weapon** value.
-- Ammo upgrades apply to every current and future player-ship weapon.
-- Installing a capacity upgrade does not create ammunition; the Gunner reloads to the new maximum.
-- Removing an upgrade safely clamps current ammunition to the reduced maximum.
-- Maximum ammo, base capacity, current ammo, and upgrade capacity are included in campaign JSON saves and local DM autosaves.
+No WebSocket handshake is required to create a room.
 
 ## Run locally
 
-Requires Node.js 20 or newer. There are no external packages to install.
+Requires Node.js 20 or newer. There are no package dependencies.
 
 ```bash
 npm start
 ```
 
-Open `http://localhost:3000`.
+Open:
 
-The DM creates a room and shares the five-character code. Players can join as Captain, Pilot, Gunner, Engineer, or Lookout. To join the DM console from another device, choose **DM console** and use the room's DM PIN.
+```text
+http://localhost:3000
+```
+
+Create a room as the DM, then send players the site address and five-character room code.
+
+## Deploy on Render
+
+1. Replace the previous project files with this package.
+2. Commit and push to the GitHub repository connected to Render.
+3. Use **New → Blueprint** with the included `render.yaml`, or configure a Web Service manually.
+4. Build command: leave blank (or use `npm install`).
+5. Start command: `npm start`.
+6. Health check path: `/api/health`.
+7. Deploy the latest commit.
+
+After deployment, open the site in a normal browser tab once. If an older installed PWA is still open, close it completely and reload the deployment URL. The new service worker deletes old `spelljammer-*` caches when it activates.
+
+## Included gameplay
+
+- Captain-to-crew private orders with acknowledge/complete status
+- Pilot heading, speed, maneuver, firing side, Helm restrictions, and attack modifiers
+- Gunner target selection, directional mounts, ammunition, maximum ammunition, reloads, Weapon Controls dice reduction, and manual rolled damage
+- Random subsystem damage for both player and enemy ships
+- Engineer system and hull repairs; one supply restores up to 10 HP
+- DM-editable player and enemy systems, exact HP, shields, weapons, upgrades, supplies, and damage
+- Player upgrades for hull, shields, To Hit, +Damage, and maximum ammo per weapon
+- Lookout disclosures for Hull, Shields, AC, Weapons, and individual enemy systems; HP intelligence is percentage-only
+- Enemy ship templates in Created Ships
+- JSON save/load, New Ship, and DM local autosave
+- Role changes, live presence, encounter log, and responsive phone layouts
 
 ## Test
 
@@ -50,29 +61,8 @@ The DM creates a room and shares the five-character code. Players can join as Ca
 npm test
 ```
 
-The automated tests cover a real WebSocket room-creation handshake, maximum-ammo upgrades, reloading, capacity reduction, save normalization, random system damage, weapon-control damage scaling, Engineer repairs and layout, privacy filtering, Lookout disclosure, and HTTP startup.
+The test suite covers HTTP room creation, room state retrieval, SSE synchronization, joining, role changes, authorization, random system damage, Gunner fire, Weapon Controls damage scaling, and Helm speed limits.
 
-## Deploy to Render
+## Persistence note
 
-1. Upload this folder to a GitHub repository.
-2. In Render, create a new **Blueprint**.
-3. Connect the repository.
-4. Render reads `render.yaml` and starts the service.
-
-The service stores active rooms in memory. Use **DM → Saves → Save Ship JSON** at the end of a session. In the next room, use **Load Ship JSON** to restore it.
-
-## Gameplay retained
-
-- Live rooms and role switching
-- Captain-to-crew orders
-- Pilot cardinal headings, speed, maneuver, and engagement side
-- Speed/maneuver/upgrade attack modifiers
-- Directional weapons
-- Weapon-Control dice degradation
-- Gunner fire and reload
-- Random operational-system damage for player and enemy ships
-- Engineer system and hull repairs
-- Enemy contacts and server-filtered Lookout intelligence
-- Independent Hull, Shields, AC, Weapons, and individual-System disclosures
-- DM ship systems, weapons, upgrades, resources, enemy management, and reusable Created Ships
-- JSON save/load, local DM autosave, PWA support, Docker, and Render configuration
+Active rooms are held in server memory. A restart clears live rooms. Use **DM → Saves → Download save file** before ending a session, and load it into a newly created room after a restart.

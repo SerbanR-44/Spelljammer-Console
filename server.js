@@ -1,409 +1,796 @@
 'use strict';
 
-const http = require('node:http');
-const fs = require('node:fs');
-const path = require('node:path');
-const crypto = require('node:crypto');
-const game = require('./game');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 
-const PORT = Number(process.env.PORT) || 3000;
-const PUBLIC = path.join(__dirname, 'public');
+const PUBLIC_DIR = path.join(__dirname, 'public');
 const rooms = new Map();
-const clients = new Map();
-
-const MIME = {
-  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
-  '.webmanifest': 'application/manifest+json'
+const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ROLES = ['captain', 'pilot', 'gunner', 'engineer', 'lookout', 'crew'];
+const MANEUVER_MODIFIERS = {
+  'Hold Course': 2,
+  'Standard Turn': 1,
+  'Hard Turn': -1,
+  'Evasive Action': -2,
+  'Ram': 0
 };
+const SPEED_MODIFIERS = { 0: 3, 1: 2, 2: 1, 3: 0, 4: -1, 5: -2, 6: -3, 7: -4, 8: -5 };
 
-function json(res, status, body) {
-  const data = JSON.stringify(body);
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
-  res.end(data);
+function id(prefix = 'id') {
+  return `${prefix}_${crypto.randomUUID()}`;
 }
 
-const server = http.createServer((req, res) => {
-  if (req.url === '/health') return json(res, 200, { ok: true, rooms: rooms.size });
-  let pathname;
-  try { pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); } catch { pathname = '/'; }
-  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const file = path.resolve(PUBLIC, relative);
-  if (!file.startsWith(`${PUBLIC}${path.sep}`) && file !== path.join(PUBLIC, 'index.html')) return json(res, 403, { error: 'Forbidden' });
-  fs.stat(file, (error, stat) => {
-    if (error || !stat.isFile()) return json(res, 404, { error: 'Not found' });
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
-    fs.createReadStream(file).pipe(res);
-  });
-});
+function clamp(value, min, max) {
+  const n = Number(value);
+  return Math.min(max, Math.max(min, Number.isFinite(n) ? n : min));
+}
+
+function text(value, max = 120) {
+  return String(value ?? '').trim().slice(0, max);
+}
 
 function roomCode() {
-  let code;
-  do code = Math.random().toString(36).slice(2, 7).toUpperCase(); while (rooms.has(code));
-  return code;
-}
-
-function wsFrame(payload) {
-  const body = Buffer.from(JSON.stringify(payload));
-  let header;
-  if (body.length < 126) header = Buffer.from([0x81, body.length]);
-  else if (body.length < 65536) { header = Buffer.alloc(4); header[0] = 0x81; header[1] = 126; header.writeUInt16BE(body.length, 2); }
-  else { header = Buffer.alloc(10); header[0] = 0x81; header[1] = 127; header.writeBigUInt64BE(BigInt(body.length), 2); }
-  return Buffer.concat([header, body]);
-}
-
-function send(client, type, payload = {}) {
-  if (!client || client.socket.destroyed) return;
-  client.socket.write(wsFrame({ type, ...payload }));
-}
-
-function reply(client, requestId, ok, payload = {}) {
-  send(client, 'reply', { requestId, ok, ...(ok ? payload : { error: payload.error || 'Request failed.' }) });
-}
-
-function frameClose(socket) {
-  if (!socket.destroyed) socket.end(Buffer.from([0x88, 0x00]));
-}
-
-function parseFrames(client, chunk) {
-  client.buffer = Buffer.concat([client.buffer, chunk]);
-  while (client.buffer.length >= 2) {
-    const first = client.buffer[0];
-    const second = client.buffer[1];
-    const opcode = first & 0x0f;
-    const masked = Boolean(second & 0x80);
-    let length = second & 0x7f;
-    let offset = 2;
-    if (length === 126) { if (client.buffer.length < 4) return; length = client.buffer.readUInt16BE(2); offset = 4; }
-    else if (length === 127) { if (client.buffer.length < 10) return; const big = client.buffer.readBigUInt64BE(2); if (big > BigInt(1e7)) return frameClose(client.socket); length = Number(big); offset = 10; }
-    const maskLength = masked ? 4 : 0;
-    if (client.buffer.length < offset + maskLength + length) return;
-    let payload = Buffer.from(client.buffer.subarray(offset + maskLength, offset + maskLength + length));
-    if (masked) {
-      const mask = client.buffer.subarray(offset, offset + 4);
-      for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
-    }
-    client.buffer = client.buffer.subarray(offset + maskLength + length);
-    if (opcode === 0x8) return frameClose(client.socket);
-    if (opcode === 0x9) { client.socket.write(Buffer.from([0x8a, payload.length, ...payload])); continue; }
-    if (opcode !== 0x1) continue;
-    try { handleMessage(client, JSON.parse(payload.toString('utf8'))); }
-    catch (error) { send(client, 'server:error', { error: error.message || 'Malformed message.' }); }
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
+    let code = '';
+    for (let i = 0; i < 5; i += 1) code += ROOM_ALPHABET[crypto.randomInt(ROOM_ALPHABET.length)];
+    if (!rooms.has(code)) return code;
   }
+  throw new Error('Unable to allocate a room code');
 }
 
-function roomFor(client) {
-  return client.roomCode ? rooms.get(client.roomCode) : null;
+function defaultSystems() {
+  return [
+    { id: id('sys'), name: 'Helm', current: 60, max: 60 },
+    { id: id('sys'), name: 'Astral Sails', current: 60, max: 60 },
+    { id: id('sys'), name: 'Weapon Controls', current: 70, max: 70 },
+    { id: id('sys'), name: 'Life Support', current: 50, max: 50 },
+    { id: id('sys'), name: 'Hull Structure', current: 60, max: 60 }
+  ];
 }
 
-function playerFor(client, room = roomFor(client)) {
-  return room && client.playerId ? room.players.get(client.playerId) : null;
+function defaultState(shipName = 'The Astral Wren') {
+  return {
+    schemaVersion: 4,
+    ship: {
+      name: text(shipName, 60) || 'The Astral Wren',
+      shields: { current: 100, max: 100 },
+      repairSupplies: 12,
+      systems: defaultSystems(),
+      weapons: [
+        { id: id('wpn'), name: 'Port Ballista', damage: '4d10', mount: 'Port', ammo: 4, baseMaxAmmo: 4, status: 'Operational' },
+        { id: id('wpn'), name: 'Starboard Ballista', damage: '4d10', mount: 'Starboard', ammo: 4, baseMaxAmmo: 4, status: 'Operational' }
+      ],
+      upgrades: []
+    },
+    pilot: { speed: 0, maneuver: 'Hold Course', heading: 'N', engagementSide: 'Front' },
+    enemies: [],
+    templates: [],
+    orders: [],
+    log: [{ id: id('log'), at: new Date().toISOString(), text: 'Command room initialized.' }]
+  };
 }
 
-function isDm(client, room = roomFor(client)) {
-  return Boolean(room && client.dmAuthenticated && client.playerId === room.dmPlayerId);
+function totals(systems) {
+  return systems.reduce((a, s) => ({ current: a.current + Number(s.current || 0), max: a.max + Number(s.max || 0) }), { current: 0, max: 0 });
 }
 
-function publicRoom(room, player, dm = false) {
-  return { code: room.code, player, presence: [...room.players.values()].map(({ id, name, role }) => ({ id, name, role })), state: game.publicState(room.state, player, dm) };
+function percentage(current, max) {
+  return max > 0 ? Math.round((current / max) * 100) : 0;
 }
 
-function broadcast(room) {
-  game.updateDerived(room.state);
-  room.state.version += 1;
-  room.touchedAt = Date.now();
-  for (const player of room.players.values()) {
-    const client = clients.get(player.socketId);
-    if (client) send(client, 'room:state', { room: publicRoom(room, player, isDm(client, room)) });
+function condition(current, max) {
+  const p = percentage(current, max);
+  if (p <= 0) return 'Destroyed';
+  if (p < 25) return 'Critical';
+  if (p < 50) return 'Heavily Damaged';
+  if (p < 75) return 'Damaged';
+  if (p < 100) return 'Lightly Damaged';
+  return 'Pristine';
+}
+
+function systemView(system, exact = false) {
+  const view = {
+    id: system.id,
+    name: system.name,
+    percent: percentage(system.current, system.max),
+    condition: condition(system.current, system.max)
+  };
+  if (exact) {
+    view.current = system.current;
+    view.max = system.max;
   }
+  return view;
 }
 
-function requireRoomPlayer(client) {
-  const room = roomFor(client);
-  const player = playerFor(client, room);
-  if (!room || !player) throw new Error('Join a ship room first.');
-  return { room, player };
+function findSystem(ship, needle) {
+  const wanted = needle.toLowerCase();
+  return ship.systems.find(s => s.name.toLowerCase().includes(wanted));
 }
 
-function requireRole(player, dm, roles) {
-  if (!dm && !roles.includes(player.role)) throw new Error(`This action requires: ${roles.join(' or ')}.`);
+function maxSpeed(ship) {
+  const helm = findSystem(ship, 'helm');
+  const p = helm ? percentage(helm.current, helm.max) : 0;
+  if (p >= 100) return 8;
+  if (p >= 75) return 6;
+  if (p >= 50) return 4;
+  if (p >= 25) return 2;
+  return 0;
 }
 
-function action(client, payload) {
-  const { room, player } = requireRoomPlayer(client);
-  const dm = isDm(client, room);
+function upgradeSums(ship) {
+  return ship.upgrades.reduce((sum, u) => {
+    sum.toHit += Number(u.toHit || 0);
+    sum.damage += Number(u.damage || 0);
+    sum.maxAmmo += Number(u.maxAmmo || 0);
+    return sum;
+  }, { toHit: 0, damage: 0, maxAmmo: 0 });
+}
+
+function parseDice(notation) {
+  const match = /^\s*(\d+)d(\d+)(?:\s*([+-])\s*(\d+))?\s*$/i.exec(String(notation || ''));
+  if (!match) return null;
+  return { count: Number(match[1]), sides: Number(match[2]), modifier: match[3] ? (match[3] === '-' ? -1 : 1) * Number(match[4]) : 0 };
+}
+
+function formatDice(dice) {
+  if (!dice || dice.count <= 0) return 'Disabled';
+  const mod = dice.modifier > 0 ? `+${dice.modifier}` : dice.modifier < 0 ? String(dice.modifier) : '';
+  return `${dice.count}d${dice.sides}${mod}`;
+}
+
+function effectiveWeapon(ship, weapon, pilot) {
+  const controls = findSystem(ship, 'weapon control');
+  const controlPercent = controls ? percentage(controls.current, controls.max) : 0;
+  const lostQuarters = Math.floor((100 - controlPercent + 0.0001) / 25);
+  const parsed = parseDice(weapon.damage);
+  const bonuses = upgradeSums(ship);
+  const dice = parsed ? { ...parsed, count: parsed.count - lostQuarters, modifier: parsed.modifier + bonuses.damage } : null;
+  const maximumAmmo = Math.max(0, Number(weapon.baseMaxAmmo || 0) + bonuses.maxAmmo);
+  const attackModifier = Number(SPEED_MODIFIERS[pilot.speed] ?? -5) + Number(MANEUVER_MODIFIERS[pilot.maneuver] ?? 0) + bonuses.toHit;
+  return {
+    ...weapon,
+    maxAmmo: maximumAmmo,
+    ammo: Math.min(Number(weapon.ammo || 0), maximumAmmo),
+    effectiveDamage: formatDice(dice),
+    canFire: Boolean(parsed && dice.count > 0 && weapon.status !== 'Destroyed' && Number(weapon.ammo || 0) > 0),
+    attackModifier,
+    controlPercent
+  };
+}
+
+function enemyCondition(enemy) {
+  const hull = totals(enemy.systems || []);
+  return condition(hull.current, hull.max);
+}
+
+function sanitizeEnemyForPlayer(enemy, role) {
+  const result = { id: enemy.id, name: enemy.name, range: enemy.range, threat: enemy.threat, condition: enemyCondition(enemy) };
+  if (role !== 'lookout') return result;
+  const reveals = enemy.reveals || {};
+  result.hull = reveals.hull ? { percent: percentage(totals(enemy.systems || []).current, totals(enemy.systems || []).max) } : 'CLASSIFIED';
+  result.shields = reveals.shields ? { percent: percentage(enemy.shields.current, enemy.shields.max) } : 'CLASSIFIED';
+  result.ac = reveals.ac ? enemy.ac : 'CLASSIFIED';
+  result.weapons = reveals.weapons ? (enemy.weapons || []).map(w => ({ name: w.name, damage: w.damage, mount: w.mount, status: w.status })) : 'CLASSIFIED';
+  const revealedSystems = new Set(Array.isArray(reveals.systems) ? reveals.systems : []);
+  result.systems = (enemy.systems || []).map(s => revealedSystems.has(s.id) ? systemView(s, false) : { id: s.id, name: 'CLASSIFIED', percent: null, condition: 'CLASSIFIED' });
+  return result;
+}
+
+function publicSession(session) {
+  return { id: session.id, name: session.name, role: session.role, targetId: session.targetId || null, connected: Boolean(session.connected) };
+}
+
+function stateFor(room, session) {
+  const isDm = session.role === 'dm';
   const state = room.state;
-  const ship = state.ship;
-  switch (payload.action) {
-    case 'role:change': {
-      if (!game.ROLES.includes(payload.role)) throw new Error('Invalid role.');
-      player.role = payload.role;
-      game.pushLog(state, `${player.name} changed role to ${payload.role}.`);
+  const hull = totals(state.ship.systems);
+  const base = {
+    room: { code: room.code, name: state.ship.name },
+    me: publicSession(session),
+    roles: ROLES,
+    players: [...room.sessions.values()].map(publicSession),
+    pilot: { ...state.pilot, maxSpeed: maxSpeed(state.ship) },
+    ship: {
+      name: state.ship.name,
+      hullPercent: percentage(hull.current, hull.max),
+      shieldPercent: percentage(state.ship.shields.current, state.ship.shields.max),
+      repairSupplies: state.ship.repairSupplies,
+      systems: state.ship.systems.map(s => systemView(s, isDm)),
+      weapons: state.ship.weapons.map(w => effectiveWeapon(state.ship, w, state.pilot)),
+      upgrades: state.ship.upgrades
+    },
+    enemies: isDm ? state.enemies : state.enemies.map(e => sanitizeEnemyForPlayer(e, session.role)),
+    templates: isDm ? state.templates : [],
+    orders: state.orders.filter(o => isDm || session.role === 'captain' || o.toSession === session.id || o.toRole === session.role),
+    log: state.log.slice(-100)
+  };
+  if (isDm) {
+    base.ship.hull = hull;
+    base.ship.shields = state.ship.shields;
+    base.fullState = state;
+  }
+  return base;
+}
+
+function log(room, message) {
+  room.state.log.push({ id: id('log'), at: new Date().toISOString(), text: text(message, 300) });
+  if (room.state.log.length > 300) room.state.log.splice(0, room.state.log.length - 300);
+}
+
+function randomLiveSystem(systems) {
+  const live = (systems || []).filter(s => Number(s.current) > 0);
+  if (!live.length) return null;
+  return live[crypto.randomInt(live.length)];
+}
+
+function applyDamage(target, amount, bypassShields = false) {
+  let remaining = Math.max(0, Math.floor(Number(amount) || 0));
+  const original = remaining;
+  let shieldDamage = 0;
+  if (!bypassShields && target.shields && remaining > 0) {
+    shieldDamage = Math.min(target.shields.current, remaining);
+    target.shields.current -= shieldDamage;
+    remaining -= shieldDamage;
+  }
+  const system = randomLiveSystem(target.systems);
+  let systemDamage = 0;
+  if (system && remaining > 0) {
+    systemDamage = Math.min(system.current, remaining);
+    system.current -= systemDamage;
+  }
+  return { original, shieldDamage, systemDamage, systemName: system?.name || 'none' };
+}
+
+function roleAllowed(session, ...roles) {
+  return session.role === 'dm' || roles.includes(session.role);
+}
+
+function requireDm(session) {
+  if (session.role !== 'dm') throw new Error('DM access required.');
+}
+
+function normalizeSystem(raw, existing) {
+  const max = Math.max(1, Math.floor(Number(raw.max ?? existing?.max ?? 10)));
+  return {
+    id: existing?.id || id('sys'),
+    name: text(raw.name ?? existing?.name ?? 'System', 60) || 'System',
+    current: clamp(Math.floor(Number(raw.current ?? existing?.current ?? max)), 0, max),
+    max
+  };
+}
+
+function normalizeWeapon(raw, existing) {
+  const damage = parseDice(raw.damage ?? existing?.damage) ? text(raw.damage ?? existing.damage, 30) : '1d10';
+  const maxAmmo = Math.max(0, Math.floor(Number(raw.baseMaxAmmo ?? raw.maxAmmo ?? existing?.baseMaxAmmo ?? 1)));
+  return {
+    id: existing?.id || id('wpn'),
+    name: text(raw.name ?? existing?.name ?? 'Weapon', 60) || 'Weapon',
+    damage,
+    mount: ['Front', 'Port', 'Starboard'].includes(raw.mount ?? existing?.mount) ? (raw.mount ?? existing.mount) : 'Front',
+    ammo: clamp(Math.floor(Number(raw.ammo ?? existing?.ammo ?? maxAmmo)), 0, maxAmmo + 999),
+    baseMaxAmmo: maxAmmo,
+    status: text(raw.status ?? existing?.status ?? 'Operational', 30) || 'Operational'
+  };
+}
+
+function normalizeUpgrade(raw, existing) {
+  return {
+    id: existing?.id || id('upg'),
+    name: text(raw.name ?? existing?.name ?? 'Upgrade', 60) || 'Upgrade',
+    hull: Math.floor(Number(raw.hull ?? existing?.hull ?? 0) || 0),
+    shields: Math.floor(Number(raw.shields ?? existing?.shields ?? 0) || 0),
+    toHit: Math.floor(Number(raw.toHit ?? existing?.toHit ?? 0) || 0),
+    damage: Math.floor(Number(raw.damage ?? existing?.damage ?? 0) || 0),
+    maxAmmo: Math.floor(Number(raw.maxAmmo ?? existing?.maxAmmo ?? 0) || 0)
+  };
+}
+
+function applyCapacityUpgrade(ship, upgrade, direction) {
+  const hullSystem = findSystem(ship, 'hull structure') || ship.systems[ship.systems.length - 1];
+  if (hullSystem && upgrade.hull) {
+    const oldMax = hullSystem.max;
+    const damage = oldMax - hullSystem.current;
+    hullSystem.max = Math.max(1, oldMax + direction * upgrade.hull);
+    hullSystem.current = clamp(hullSystem.max - damage, 0, hullSystem.max);
+  }
+  if (upgrade.shields) {
+    const oldMax = ship.shields.max;
+    const damage = oldMax - ship.shields.current;
+    ship.shields.max = Math.max(0, oldMax + direction * upgrade.shields);
+    ship.shields.current = clamp(ship.shields.max - damage, 0, ship.shields.max);
+  }
+}
+
+function capWeaponAmmo(ship) {
+  const bonus = upgradeSums(ship).maxAmmo;
+  for (const weapon of ship.weapons) {
+    weapon.ammo = Math.min(weapon.ammo, Math.max(0, weapon.baseMaxAmmo + bonus));
+  }
+}
+
+function makeEnemy(raw = {}) {
+  const systems = Array.isArray(raw.systems) && raw.systems.length ? raw.systems.map(s => normalizeSystem(s)) : [
+    normalizeSystem({ name: 'Helm', current: 40, max: 40 }),
+    normalizeSystem({ name: 'Weapons', current: 50, max: 50 }),
+    normalizeSystem({ name: 'Hull Structure', current: 110, max: 110 })
+  ];
+  return {
+    id: id('enemy'),
+    name: text(raw.name, 60) || 'Unknown Vessel',
+    ac: clamp(Math.floor(Number(raw.ac || 15)), 0, 99),
+    range: text(raw.range, 40) || 'Long',
+    threat: text(raw.threat, 30) || 'Unknown',
+    notes: text(raw.notes, 500),
+    shields: { current: Math.max(0, Math.floor(Number(raw.shields?.current ?? raw.shields ?? 50))), max: Math.max(0, Math.floor(Number(raw.shields?.max ?? raw.shields ?? 50))) },
+    systems,
+    weapons: Array.isArray(raw.weapons) ? raw.weapons.map(w => normalizeWeapon(w)) : [],
+    upgrades: Array.isArray(raw.upgrades) ? raw.upgrades.map(u => normalizeUpgrade(u)) : [],
+    reveals: { hull: false, shields: false, ac: false, weapons: false, systems: [] }
+  };
+}
+
+function migrateState(raw, fallbackName) {
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid save file.');
+  const fresh = defaultState(raw.ship?.name || fallbackName);
+  const ship = raw.ship || {};
+  fresh.ship.shields = {
+    max: Math.max(0, Math.floor(Number(ship.shields?.max ?? fresh.ship.shields.max))),
+    current: clamp(Math.floor(Number(ship.shields?.current ?? fresh.ship.shields.current)), 0, Math.max(0, Math.floor(Number(ship.shields?.max ?? fresh.ship.shields.max))))
+  };
+  fresh.ship.repairSupplies = Math.max(0, Math.floor(Number(ship.repairSupplies ?? fresh.ship.repairSupplies)));
+  if (Array.isArray(ship.systems) && ship.systems.length) fresh.ship.systems = ship.systems.map(s => normalizeSystem(s));
+  if (Array.isArray(ship.weapons)) fresh.ship.weapons = ship.weapons.map(w => normalizeWeapon(w));
+  if (Array.isArray(ship.upgrades)) fresh.ship.upgrades = ship.upgrades.map(u => normalizeUpgrade(u));
+  fresh.pilot = {
+    speed: clamp(Math.floor(Number(raw.pilot?.speed ?? 0)), 0, 8),
+    maneuver: Object.hasOwn(MANEUVER_MODIFIERS, raw.pilot?.maneuver) ? raw.pilot.maneuver : 'Hold Course',
+    heading: ['N','NE','E','SE','S','SW','W','NW'].includes(raw.pilot?.heading) ? raw.pilot.heading : 'N',
+    engagementSide: ['Front','Port','Starboard'].includes(raw.pilot?.engagementSide) ? raw.pilot.engagementSide : 'Front'
+  };
+  fresh.enemies = Array.isArray(raw.enemies) ? raw.enemies.map(e => {
+    const enemy = makeEnemy(e);
+    enemy.id = text(e.id, 100) || enemy.id;
+    enemy.reveals = {
+      hull: Boolean(e.reveals?.hull), shields: Boolean(e.reveals?.shields), ac: Boolean(e.reveals?.ac), weapons: Boolean(e.reveals?.weapons),
+      systems: Array.isArray(e.reveals?.systems) ? e.reveals.systems.map(String) : []
+    };
+    return enemy;
+  }) : [];
+  fresh.templates = Array.isArray(raw.templates) ? raw.templates.slice(0, 100) : [];
+  fresh.orders = Array.isArray(raw.orders) ? raw.orders.slice(-200) : [];
+  fresh.log = Array.isArray(raw.log) ? raw.log.slice(-300) : fresh.log;
+  return fresh;
+}
+
+function handleAction(room, session, type, payload = {}) {
+  const state = room.state;
+  switch (type) {
+    case 'changeRole': {
+      if (session.role === 'dm') throw new Error('The DM role cannot be changed.');
+      const role = text(payload.role, 20).toLowerCase();
+      if (!ROLES.includes(role)) throw new Error('Invalid role.');
+      session.role = role;
+      log(room, `${session.name} changed role to ${role}.`);
       break;
     }
-    case 'navigation:set': {
-      requireRole(player, dm, ['pilot', 'captain']);
-      if (!game.HEADINGS.includes(payload.heading) || !game.MANEUVERS.includes(payload.maneuver) || !game.SIDES.includes(payload.side)) throw new Error('Invalid navigation setting.');
-      const speed = game.clamp(payload.speed, 0, game.maxSpeed(ship));
-      ship.navigation = { heading: payload.heading, maneuver: payload.maneuver, side: payload.side, speed };
-      game.pushLog(state, `${player.name}: ${payload.heading}, speed ${speed}, ${payload.maneuver}, ${payload.side} side.`);
+    case 'selectTarget': {
+      if (payload.enemyId && !state.enemies.some(e => e.id === payload.enemyId)) throw new Error('Enemy not found.');
+      session.targetId = payload.enemyId || null;
       break;
     }
-    case 'weapon:fire': {
-      requireRole(player, dm, ['gunner']);
-      game.fireWeapon(state, payload.weaponId, payload.enemyId, payload.damage);
+    case 'pilotUpdate': {
+      if (!roleAllowed(session, 'pilot', 'captain')) throw new Error('Pilot or Captain access required.');
+      if (payload.heading !== undefined && ['N','NE','E','SE','S','SW','W','NW'].includes(payload.heading)) state.pilot.heading = payload.heading;
+      if (payload.maneuver !== undefined && Object.hasOwn(MANEUVER_MODIFIERS, payload.maneuver)) state.pilot.maneuver = payload.maneuver;
+      if (payload.engagementSide !== undefined && ['Front','Port','Starboard'].includes(payload.engagementSide)) state.pilot.engagementSide = payload.engagementSide;
+      if (payload.speed !== undefined) state.pilot.speed = clamp(Math.floor(Number(payload.speed)), 0, maxSpeed(state.ship));
+      log(room, `${session.name} updated helm settings.`);
       break;
     }
-    case 'weapon:reload': {
-      requireRole(player, dm, ['gunner']);
-      const weapon = game.reloadWeapon(ship, payload.weaponId);
-      game.pushLog(state, `${player.name} reloaded ${weapon.name} to ${game.effectiveMaxAmmo(ship, weapon)} ammunition.`);
+    case 'fireWeapon': {
+      if (!roleAllowed(session, 'gunner')) throw new Error('Gunner access required.');
+      const weapon = state.ship.weapons.find(w => w.id === payload.weaponId);
+      const enemy = state.enemies.find(e => e.id === (payload.enemyId || session.targetId));
+      if (!weapon || !enemy) throw new Error('Select a valid weapon and enemy.');
+      if (weapon.mount !== state.pilot.engagementSide) throw new Error(`${weapon.name} cannot fire on the ${state.pilot.engagementSide} side.`);
+      const effective = effectiveWeapon(state.ship, weapon, state.pilot);
+      if (!effective.canFire) throw new Error('This weapon cannot fire. Reload it or restore Weapon Controls.');
+      const rolledDamage = Math.max(0, Math.floor(Number(payload.damage)));
+      if (!rolledDamage) throw new Error('Enter the rolled damage.');
+      weapon.ammo = Math.max(0, weapon.ammo - 1);
+      const result = applyDamage(enemy, rolledDamage, false);
+      log(room, `${session.name} fired ${weapon.name} at ${enemy.name}; random hit: ${result.systemName}; ${result.shieldDamage} shield / ${result.systemDamage} system damage.`);
       break;
     }
-    case 'engineer:repair-system': {
-      requireRole(player, dm, ['engineer']);
-      const system = ship.systems.find(item => item.id === payload.systemId);
-      const repaired = game.repairSystem(ship, payload.systemId, 10);
-      game.pushLog(state, `${player.name} repaired ${system.name} for ${repaired} HP (1 supply).`);
+    case 'reloadWeapon': {
+      if (!roleAllowed(session, 'gunner')) throw new Error('Gunner access required.');
+      const weapon = state.ship.weapons.find(w => w.id === payload.weaponId);
+      if (!weapon) throw new Error('Weapon not found.');
+      weapon.ammo = Math.max(0, weapon.baseMaxAmmo + upgradeSums(state.ship).maxAmmo);
+      log(room, `${session.name} reloaded ${weapon.name}.`);
       break;
     }
-    case 'engineer:repair-hull': {
-      requireRole(player, dm, ['engineer']);
-      const result = game.repairHull(ship, 10);
-      game.pushLog(state, `${player.name} restored ${result.repaired} hull HP through ${result.systemName} (1 supply).`);
-      break;
-    }
-    case 'order:add': {
-      requireRole(player, dm, ['captain']);
-      const assignee = room.players.get(String(payload.assigneeId));
-      if (!assignee) throw new Error('Crew member not found.');
-      state.orders.unshift({ id: game.id('order'), assigneeId: assignee.id, assigneeName: assignee.name, from: player.name, priority: game.clean(payload.priority, 20) || 'Normal', type: game.clean(payload.orderType, 40) || 'General', text: game.clean(payload.text, 240), status: 'Issued', at: new Date().toISOString() });
-      game.pushLog(state, `Captain issued a ${payload.priority || 'Normal'} order to ${assignee.name}.`);
-      break;
-    }
-    case 'order:status': {
-      const order = state.orders.find(item => item.id === payload.orderId);
-      if (!order || (!dm && order.assigneeId !== player.id && player.role !== 'captain')) throw new Error('Order not found.');
-      order.status = ['Acknowledged', 'Complete'].includes(payload.status) ? payload.status : order.status;
-      break;
-    }
-    case 'dm:incoming-damage': {
-      if (!dm) throw new Error('DM access required.');
-      const result = game.applyDamageToShip(ship, payload.amount, { bypassShields: Boolean(payload.bypassShields) });
-      game.pushLog(state, `Incoming damage: ${result.shield} shields, ${result.system} to random system ${result.systemName || 'none'}.`);
-      break;
-    }
-    case 'dm:set-resources': {
-      if (!dm) throw new Error('DM access required.');
-      ship.shields.max = Math.max(0, Math.round(Number(payload.shieldMax) || 0));
-      ship.shields.current = game.clamp(payload.shieldCurrent, 0, ship.shields.max);
-      ship.repairSupplies = Math.max(0, Math.round(Number(payload.supplies) || 0));
-      break;
-    }
-    case 'dm:set-system': {
-      if (!dm) throw new Error('DM access required.');
-      const system = ship.systems.find(item => item.id === payload.systemId);
+    case 'repairSystem': {
+      if (!roleAllowed(session, 'engineer')) throw new Error('Engineer access required.');
+      const system = state.ship.systems.find(s => s.id === payload.systemId);
       if (!system) throw new Error('System not found.');
-      system.name = game.clean(payload.name, 60) || system.name;
-      system.max = Math.max(1, Math.round(Number(payload.max) || system.max));
-      system.current = game.clamp(payload.current, 0, system.max);
+      if (state.ship.repairSupplies < 1) throw new Error('No repair supplies remain.');
+      if (system.current >= system.max) throw new Error('System is already fully repaired.');
+      state.ship.repairSupplies -= 1;
+      system.current = Math.min(system.max, system.current + 10);
+      log(room, `${session.name} repaired ${system.name} by up to 10 HP.`);
       break;
     }
-    case 'dm:add-system': {
-      if (!dm) throw new Error('DM access required.');
-      const max = Math.max(1, Math.round(Number(payload.max) || 20));
-      ship.systems.push({ id: game.id('sys'), name: game.clean(payload.name, 60) || 'New System', current: max, max });
+    case 'repairHull': {
+      if (!roleAllowed(session, 'engineer')) throw new Error('Engineer access required.');
+      if (state.ship.repairSupplies < 1) throw new Error('No repair supplies remain.');
+      const damaged = state.ship.systems.filter(s => s.current < s.max).sort((a, b) => (a.current / a.max) - (b.current / b.max));
+      if (!damaged.length) throw new Error('Hull is already fully repaired.');
+      state.ship.repairSupplies -= 1;
+      let points = 10;
+      for (const system of damaged) {
+        const restored = Math.min(points, system.max - system.current);
+        system.current += restored;
+        points -= restored;
+        if (!points) break;
+      }
+      log(room, `${session.name} spent 1 supply and restored ${10 - points} hull HP.`);
       break;
     }
-    case 'dm:remove-system': {
-      if (!dm) throw new Error('DM access required.');
-      if (ship.systems.length <= 1) throw new Error('The ship must retain at least one system.');
-      ship.systems = ship.systems.filter(item => item.id !== payload.systemId);
+    case 'captainOrder': {
+      if (!roleAllowed(session, 'captain')) throw new Error('Captain access required.');
+      const targetSession = text(payload.toSession, 100);
+      const targetRole = text(payload.toRole, 20).toLowerCase();
+      if (!targetSession && !ROLES.includes(targetRole)) throw new Error('Select a crew member or role.');
+      state.orders.push({ id: id('order'), issuedBy: session.id, toSession: targetSession || null, toRole: targetRole || null, priority: text(payload.priority, 20) || 'Normal', type: text(payload.orderType, 40) || 'General', text: text(payload.text, 500), status: 'Issued', createdAt: new Date().toISOString() });
+      log(room, `${session.name} issued a private crew order.`);
       break;
     }
-    case 'dm:add-weapon': {
-      if (!dm) throw new Error('DM access required.');
-      const weapon = game.addWeapon(ship, payload);
-      game.pushLog(state, `${weapon.name} installed with ${game.effectiveMaxAmmo(ship, weapon)} maximum ammunition.`);
+    case 'orderStatus': {
+      const order = state.orders.find(o => o.id === payload.orderId);
+      if (!order) throw new Error('Order not found.');
+      const canUpdate = session.role === 'dm' || session.role === 'captain' || order.toSession === session.id || order.toRole === session.role;
+      if (!canUpdate) throw new Error('This order is not assigned to you.');
+      if (!['Acknowledged', 'Completed'].includes(payload.status)) throw new Error('Invalid order status.');
+      order.status = payload.status;
       break;
     }
-    case 'dm:remove-weapon': {
-      if (!dm) throw new Error('DM access required.');
-      ship.weapons = ship.weapons.filter(item => item.id !== payload.weaponId);
+    case 'dmApplyDamage': {
+      requireDm(session);
+      const result = applyDamage({ shields: state.ship.shields, systems: state.ship.systems }, payload.damage, Boolean(payload.bypassShields));
+      log(room, `DM applied damage; random hit: ${result.systemName}; ${result.shieldDamage} shield / ${result.systemDamage} system damage.`);
       break;
     }
-    case 'dm:add-upgrade': {
-      if (!dm) throw new Error('DM access required.');
-      const upgrade = game.addUpgrade(ship, payload);
-      game.pushLog(state, `${upgrade.name} installed; ammo capacity ${upgrade.maxAmmo >= 0 ? '+' : ''}${upgrade.maxAmmo} per weapon.`);
+    case 'dmSetResource': {
+      requireDm(session);
+      if (payload.resource === 'repairSupplies') state.ship.repairSupplies = Math.max(0, Math.floor(Number(payload.current) || 0));
+      if (payload.resource === 'shields') {
+        state.ship.shields.max = Math.max(0, Math.floor(Number(payload.max) || 0));
+        state.ship.shields.current = clamp(Math.floor(Number(payload.current) || 0), 0, state.ship.shields.max);
+      }
       break;
     }
-    case 'dm:remove-upgrade': {
-      if (!dm) throw new Error('DM access required.');
-      game.removeUpgrade(ship, payload.upgradeId);
+    case 'dmUpsertSystem': {
+      requireDm(session);
+      const existing = state.ship.systems.find(s => s.id === payload.system?.id);
+      const normalized = normalizeSystem(payload.system || {}, existing);
+      if (existing) Object.assign(existing, normalized); else state.ship.systems.push(normalized);
+      log(room, `DM updated player system ${normalized.name}.`);
       break;
     }
-    case 'dm:add-enemy': {
-      if (!dm) throw new Error('DM access required.');
-      const hull = Math.max(1, Math.round(Number(payload.hull) || 100));
-      const enemy = game.normalizeEnemy({ id: game.id('enemy'), name: payload.name, shields: { current: payload.shields, max: payload.shields }, ac: payload.ac, range: payload.range, threat: payload.threat, notes: payload.notes, systems: [{ id: game.id('esys'), name: 'Hull Structure', current: hull, max: hull }], weapons: [], reveal: {} });
+    case 'dmRemoveSystem': {
+      requireDm(session);
+      if (state.ship.systems.length <= 1) throw new Error('At least one ship system is required.');
+      state.ship.systems = state.ship.systems.filter(s => s.id !== payload.systemId);
+      break;
+    }
+    case 'dmUpsertWeapon': {
+      requireDm(session);
+      const existing = state.ship.weapons.find(w => w.id === payload.weapon?.id);
+      const normalized = normalizeWeapon(payload.weapon || {}, existing);
+      if (existing) Object.assign(existing, normalized); else state.ship.weapons.push(normalized);
+      log(room, `DM updated player weapon ${normalized.name}.`);
+      break;
+    }
+    case 'dmRemoveWeapon': {
+      requireDm(session);
+      state.ship.weapons = state.ship.weapons.filter(w => w.id !== payload.weaponId);
+      break;
+    }
+    case 'dmAddUpgrade': {
+      requireDm(session);
+      const upgrade = normalizeUpgrade(payload.upgrade || {});
+      applyCapacityUpgrade(state.ship, upgrade, 1);
+      state.ship.upgrades.push(upgrade);
+      capWeaponAmmo(state.ship);
+      log(room, `DM installed upgrade ${upgrade.name}.`);
+      break;
+    }
+    case 'dmRemoveUpgrade': {
+      requireDm(session);
+      const upgrade = state.ship.upgrades.find(u => u.id === payload.upgradeId);
+      if (!upgrade) throw new Error('Upgrade not found.');
+      state.ship.upgrades = state.ship.upgrades.filter(u => u.id !== upgrade.id);
+      applyCapacityUpgrade(state.ship, upgrade, -1);
+      capWeaponAmmo(state.ship);
+      log(room, `DM removed upgrade ${upgrade.name}.`);
+      break;
+    }
+    case 'dmAddEnemy': {
+      requireDm(session);
+      const enemy = makeEnemy(payload.enemy || {});
       state.enemies.push(enemy);
+      log(room, `DM added enemy ${enemy.name}.`);
       break;
     }
-    case 'dm:remove-enemy': {
-      if (!dm) throw new Error('DM access required.');
-      state.enemies = state.enemies.filter(item => item.id !== payload.enemyId);
-      break;
-    }
-    case 'dm:enemy-system': {
-      if (!dm) throw new Error('DM access required.');
-      const enemy = state.enemies.find(item => item.id === payload.enemyId);
+    case 'dmUpdateEnemy': {
+      requireDm(session);
+      const enemy = state.enemies.find(e => e.id === payload.enemy?.id);
       if (!enemy) throw new Error('Enemy not found.');
-      if (payload.mode === 'add') {
-        const max = Math.max(1, Math.round(Number(payload.max) || 20));
-        enemy.systems.push({ id: game.id('esys'), name: game.clean(payload.name, 60) || 'System', current: max, max });
-      } else if (payload.mode === 'remove') {
-        if (enemy.systems.length <= 1) throw new Error('Enemy must retain one system.');
-        enemy.systems = enemy.systems.filter(item => item.id !== payload.systemId);
-        enemy.reveal.systemIds = enemy.reveal.systemIds.filter(item => item !== payload.systemId);
-      } else {
-        const system = enemy.systems.find(item => item.id === payload.systemId);
-        if (!system) throw new Error('Enemy system not found.');
-        system.name = game.clean(payload.name, 60) || system.name;
-        system.max = Math.max(1, Math.round(Number(payload.max) || system.max));
-        system.current = game.clamp(payload.current, 0, system.max);
+      if (payload.enemy.name !== undefined) enemy.name = text(payload.enemy.name, 60) || enemy.name;
+      if (payload.enemy.ac !== undefined) enemy.ac = clamp(Math.floor(Number(payload.enemy.ac)), 0, 99);
+      if (payload.enemy.range !== undefined) enemy.range = text(payload.enemy.range, 40);
+      if (payload.enemy.threat !== undefined) enemy.threat = text(payload.enemy.threat, 30);
+      if (payload.enemy.notes !== undefined) enemy.notes = text(payload.enemy.notes, 500);
+      if (payload.enemy.shields) {
+        enemy.shields.max = Math.max(0, Math.floor(Number(payload.enemy.shields.max) || 0));
+        enemy.shields.current = clamp(Math.floor(Number(payload.enemy.shields.current) || 0), 0, enemy.shields.max);
       }
       break;
     }
-    case 'dm:enemy-reveal': {
-      if (!dm) throw new Error('DM access required.');
-      const enemy = state.enemies.find(item => item.id === payload.enemyId);
+    case 'dmRemoveEnemy': {
+      requireDm(session);
+      state.enemies = state.enemies.filter(e => e.id !== payload.enemyId);
+      for (const s of room.sessions.values()) if (s.targetId === payload.enemyId) s.targetId = null;
+      break;
+    }
+    case 'dmUpsertEnemySystem': {
+      requireDm(session);
+      const enemy = state.enemies.find(e => e.id === payload.enemyId);
       if (!enemy) throw new Error('Enemy not found.');
-      if (['hull', 'shields', 'ac', 'weapons'].includes(payload.field)) enemy.reveal[payload.field] = Boolean(payload.value);
-      else if (payload.field === 'system') {
-        const ids = new Set(enemy.reveal.systemIds);
-        if (payload.value) ids.add(payload.systemId); else ids.delete(payload.systemId);
-        enemy.reveal.systemIds = [...ids];
+      const existing = enemy.systems.find(s => s.id === payload.system?.id);
+      const normalized = normalizeSystem(payload.system || {}, existing);
+      if (existing) Object.assign(existing, normalized); else enemy.systems.push(normalized);
+      break;
+    }
+    case 'dmRemoveEnemySystem': {
+      requireDm(session);
+      const enemy = state.enemies.find(e => e.id === payload.enemyId);
+      if (!enemy || enemy.systems.length <= 1) throw new Error('Enemy must retain at least one system.');
+      enemy.systems = enemy.systems.filter(s => s.id !== payload.systemId);
+      enemy.reveals.systems = enemy.reveals.systems.filter(id => id !== payload.systemId);
+      break;
+    }
+    case 'dmUpsertEnemyWeapon': {
+      requireDm(session);
+      const enemy = state.enemies.find(e => e.id === payload.enemyId);
+      if (!enemy) throw new Error('Enemy not found.');
+      const existing = enemy.weapons.find(w => w.id === payload.weapon?.id);
+      const normalized = normalizeWeapon(payload.weapon || {}, existing);
+      if (existing) Object.assign(existing, normalized); else enemy.weapons.push(normalized);
+      break;
+    }
+    case 'dmRemoveEnemyWeapon': {
+      requireDm(session);
+      const enemy = state.enemies.find(e => e.id === payload.enemyId);
+      if (!enemy) throw new Error('Enemy not found.');
+      enemy.weapons = enemy.weapons.filter(w => w.id !== payload.weaponId);
+      break;
+    }
+    case 'dmSetReveal': {
+      requireDm(session);
+      const enemy = state.enemies.find(e => e.id === payload.enemyId);
+      if (!enemy) throw new Error('Enemy not found.');
+      if (['hull','shields','ac','weapons'].includes(payload.field)) enemy.reveals[payload.field] = Boolean(payload.value);
+      if (payload.field === 'system') {
+        const set = new Set(enemy.reveals.systems);
+        if (payload.value) set.add(payload.systemId); else set.delete(payload.systemId);
+        enemy.reveals.systems = [...set];
       }
       break;
     }
-    case 'dm:template-save': {
-      if (!dm) throw new Error('DM access required.');
-      const enemy = state.enemies.find(item => item.id === payload.enemyId);
+    case 'dmSaveTemplate': {
+      requireDm(session);
+      const enemy = state.enemies.find(e => e.id === payload.enemyId);
       if (!enemy) throw new Error('Enemy not found.');
-      const template = game.clone(enemy);
-      template.id = game.id('template');
-      template.name = game.clean(payload.name, 60) || enemy.name;
+      const template = JSON.parse(JSON.stringify(enemy));
+      template.id = id('template');
+      template.name = text(payload.name, 60) || enemy.name;
       state.templates.push(template);
       break;
     }
-    case 'dm:template-spawn': {
-      if (!dm) throw new Error('DM access required.');
-      const template = state.templates.find(item => item.id === payload.templateId);
+    case 'dmAddTemplate': {
+      requireDm(session);
+      const template = state.templates.find(t => t.id === payload.templateId);
       if (!template) throw new Error('Template not found.');
-      const enemy = game.clone(template);
-      enemy.id = game.id('enemy');
-      enemy.name = `${template.name} ${state.enemies.filter(item => item.name.startsWith(template.name)).length + 1}`;
-      enemy.systems.forEach(system => { system.id = game.id('esys'); });
-      enemy.reveal = { hull: false, shields: false, ac: false, weapons: false, systemIds: [] };
+      const enemy = makeEnemy(template);
+      enemy.name = template.name;
+      enemy.systems = template.systems.map(s => ({ ...s, id: id('sys') }));
+      enemy.weapons = template.weapons.map(w => ({ ...w, id: id('wpn') }));
+      enemy.reveals = { hull: false, shields: false, ac: false, weapons: false, systems: [] };
       state.enemies.push(enemy);
       break;
     }
-    case 'dm:template-delete': {
-      if (!dm) throw new Error('DM access required.');
-      state.templates = state.templates.filter(item => item.id !== payload.templateId);
+    case 'dmDeleteTemplate': {
+      requireDm(session);
+      state.templates = state.templates.filter(t => t.id !== payload.templateId);
       break;
     }
-    case 'dm:load-state': {
-      if (!dm) throw new Error('DM access required.');
-      const loaded = game.clone(payload.state);
-      game.normalizeState(loaded);
-      room.state = loaded;
-      game.pushLog(room.state, 'Campaign save loaded by DM.');
+    case 'dmLoadState': {
+      requireDm(session);
+      room.state = migrateState(payload.state, state.ship.name);
+      log(room, 'DM loaded a saved encounter.');
       break;
     }
-    case 'dm:new-ship': {
-      if (!dm) throw new Error('DM access required.');
-      room.state = game.defaultState(payload.name || 'The Astral Wren');
+    case 'dmNewState': {
+      requireDm(session);
+      room.state = defaultState(payload.shipName || state.ship.name);
+      log(room, 'DM started a new encounter.');
       break;
     }
-    default: throw new Error('Unknown action.');
-  }
-  game.updateDerived(room.state);
-  broadcast(room);
-  return { room: publicRoom(room, player, dm) };
-}
-
-function handleMessage(client, message) {
-  const requestId = String(message.requestId || '');
-  try {
-    if (message.type === 'room:create') {
-      const code = roomCode();
-      const player = { id: game.id('player'), socketId: client.id, name: game.clean(message.name, 40) || 'DM', role: 'captain' };
-      const room = { code, dmPin: String(message.dmPin || '0000').slice(0, 12), dmPlayerId: player.id, players: new Map([[player.id, player]]), state: game.defaultState(message.shipName), touchedAt: Date.now() };
-      rooms.set(code, room);
-      client.roomCode = code; client.playerId = player.id; client.dmAuthenticated = true;
-      reply(client, requestId, true, { room: publicRoom(room, player, true) });
-      broadcast(room);
-      return;
-    }
-    if (message.type === 'room:join') {
-      const code = game.clean(message.code, 8).toUpperCase();
-      const room = rooms.get(code);
-      if (!room) throw new Error('Ship code not found.');
-      const wantsDm = message.role === 'dm';
-      if (wantsDm && String(message.dmPin || '') !== room.dmPin) throw new Error('Incorrect DM PIN.');
-      const player = { id: game.id('player'), socketId: client.id, name: game.clean(message.name, 40) || 'Crew', role: wantsDm ? 'captain' : (game.ROLES.includes(message.role) ? message.role : 'lookout') };
-      room.players.set(player.id, player);
-      client.roomCode = code; client.playerId = player.id; client.dmAuthenticated = wantsDm;
-      if (wantsDm) room.dmPlayerId = player.id;
-      reply(client, requestId, true, { room: publicRoom(room, player, wantsDm) });
-      broadcast(room);
-      return;
-    }
-    if (message.type === 'action') {
-      const result = action(client, message.payload || {});
-      reply(client, requestId, true, result);
-      return;
-    }
-    throw new Error('Unknown message type.');
-  } catch (error) {
-    reply(client, requestId, false, { error: error.message });
+    default:
+      throw new Error('Unknown action.');
   }
 }
 
-function disconnect(client) {
-  clients.delete(client.id);
-  const room = roomFor(client);
-  if (!room || !client.playerId) return;
-  room.players.delete(client.playerId);
-  broadcast(room);
+function json(res, status, body) {
+  const data = JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(data),
+    'Cache-Control': 'no-store'
+  });
+  res.end(data);
 }
 
-server.on('upgrade', (req, socket) => {
-  if (req.url !== '/ws' || String(req.headers.upgrade).toLowerCase() !== 'websocket') return socket.destroy();
-  const key = req.headers['sec-websocket-key'];
-  if (!key) return socket.destroy();
-  const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
-  socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '\r\n'].join('\r\n'));
-  const client = { id: game.id('socket'), socket, buffer: Buffer.alloc(0), roomCode: null, playerId: null, dmAuthenticated: false };
-  clients.set(client.id, client);
-  socket.on('data', chunk => parseFrames(client, chunk));
-  socket.on('close', () => disconnect(client));
-  socket.on('error', () => disconnect(client));
-  send(client, 'server:ready', { ok: true });
-});
-
-setInterval(() => {
-  const cutoff = Date.now() - 12 * 60 * 60 * 1000;
-  for (const [code, room] of rooms) if (!room.players.size && room.touchedAt < cutoff) rooms.delete(code);
-}, 60 * 60 * 1000).unref();
-
-function startServer(port = PORT, callback) {
-  return server.listen(port, '0.0.0.0', callback);
+async function body(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', chunk => {
+      data += chunk;
+      if (data.length > 2_000_000) reject(new Error('Request body too large.'));
+    });
+    req.on('end', () => {
+      try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new Error('Invalid JSON.')); }
+    });
+    req.on('error', reject);
+  });
 }
 
-if (require.main === module) startServer(PORT, () => console.log(`Spelljammer console ready on port ${PORT}`));
+function sessionFor(req, room) {
+  const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const sid = req.headers['x-session-id'] || requestUrl.searchParams.get('sessionId');
+  if (!sid || !room.sessions.has(sid)) return null;
+  const session = room.sessions.get(sid);
+  session.lastSeen = Date.now();
+  return session;
+}
 
-module.exports = { server, rooms, clients, startServer };
+function broadcast(room) {
+  for (const session of room.sessions.values()) {
+    if (!session.streams) continue;
+    const payload = `event: state\ndata: ${JSON.stringify(stateFor(room, session))}\n\n`;
+    for (const res of [...session.streams]) {
+      try { res.write(payload); } catch { session.streams.delete(res); }
+    }
+  }
+}
+
+function serveStatic(req, res, pathname) {
+  let relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const filePath = path.normalize(path.join(PUBLIC_DIR, relative));
+  if (!filePath.startsWith(PUBLIC_DIR)) return json(res, 403, { error: 'Forbidden' });
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      if (!path.extname(relative)) return serveStatic(req, res, '/index.html');
+      return json(res, 404, { error: 'Not found' });
+    }
+    const ext = path.extname(filePath);
+    const types = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+    const cacheControl = ext === '.html' || ext === '.js' ? 'no-cache, max-age=0' : 'public, max-age=3600';
+    res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': cacheControl });
+    res.end(data);
+  });
+}
+
+function createServer() {
+  return http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const pathname = url.pathname;
+      if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.4.1' });
+
+      if (pathname === '/api/rooms' && req.method === 'POST') {
+        const input = await body(req);
+        const code = roomCode();
+        const dmPin = /^\d{4}$/.test(String(input.dmPin || '')) ? String(input.dmPin) : '1234';
+        const sid = id('session');
+        const room = {
+          code,
+          dmPin,
+          createdAt: Date.now(),
+          sessions: new Map(),
+          state: defaultState(input.shipName)
+        };
+        room.sessions.set(sid, { id: sid, name: text(input.playerName, 50) || 'Dungeon Master', role: 'dm', lastSeen: Date.now(), streams: new Set(), connected: false, targetId: null });
+        rooms.set(code, room);
+        return json(res, 201, { ok: true, code, sessionId: sid, role: 'dm', state: stateFor(room, room.sessions.get(sid)) });
+      }
+
+      const roomMatch = /^\/api\/rooms\/([A-Z0-9]{5})(?:\/(join|state|events|action|export))?$/.exec(pathname);
+      if (roomMatch) {
+        const code = roomMatch[1];
+        const operation = roomMatch[2] || '';
+        const room = rooms.get(code);
+        if (!room) return json(res, 404, { error: 'Command room not found. Check the five-character code.' });
+
+        if (operation === 'join' && req.method === 'POST') {
+          const input = await body(req);
+          const requestedRole = text(input.role, 20).toLowerCase();
+          const asDm = requestedRole === 'dm' && String(input.dmPin || '') === room.dmPin;
+          if (requestedRole === 'dm' && !asDm) return json(res, 403, { error: 'Incorrect DM PIN.' });
+          const role = asDm ? 'dm' : (ROLES.includes(requestedRole) ? requestedRole : 'crew');
+          const sid = id('session');
+          room.sessions.set(sid, { id: sid, name: text(input.playerName, 50) || 'Crew Member', role, lastSeen: Date.now(), streams: new Set(), connected: false, targetId: null });
+          log(room, `${room.sessions.get(sid).name} joined as ${role}.`);
+          broadcast(room);
+          return json(res, 200, { ok: true, code, sessionId: sid, role, state: stateFor(room, room.sessions.get(sid)) });
+        }
+
+        const session = sessionFor(req, room);
+        if (!session) return json(res, 401, { error: 'Session expired. Return to the lobby and join again.' });
+
+        if (operation === 'state' && req.method === 'GET') return json(res, 200, stateFor(room, session));
+        if (operation === 'export' && req.method === 'GET') {
+          requireDm(session);
+          return json(res, 200, room.state);
+        }
+        if (operation === 'events' && req.method === 'GET') {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            'Connection': 'keep-alive',
+            'X-Accel-Buffering': 'no'
+          });
+          res.write(`retry: 2000\nevent: state\ndata: ${JSON.stringify(stateFor(room, session))}\n\n`);
+          session.streams.add(res);
+          session.connected = true;
+          broadcast(room);
+          const keepalive = setInterval(() => { try { res.write(': keepalive\n\n'); } catch {} }, 20000);
+          req.on('close', () => {
+            clearInterval(keepalive);
+            session.streams.delete(res);
+            session.connected = session.streams.size > 0;
+            broadcast(room);
+          });
+          return;
+        }
+        if (operation === 'action' && req.method === 'POST') {
+          const input = await body(req);
+          handleAction(room, session, input.type, input.payload || {});
+          broadcast(room);
+          return json(res, 200, { ok: true, state: stateFor(room, session) });
+        }
+      }
+
+      if (pathname.startsWith('/api/')) return json(res, 404, { error: 'API route not found.' });
+      return serveStatic(req, res, pathname);
+    } catch (error) {
+      console.error(error);
+      return json(res, 400, { error: error.message || 'Request failed.' });
+    }
+  });
+}
+
+if (require.main === module) {
+  const port = Number(process.env.PORT || 3000);
+  const server = createServer();
+  server.listen(port, '0.0.0.0', () => {
+    console.log(`Spelljammer console listening on http://localhost:${port}`);
+    console.log('Room creation transport: HTTP POST; live sync: Server-Sent Events');
+  });
+}
+
+module.exports = { createServer, rooms, defaultState, effectiveWeapon, maxSpeed, applyDamage, migrateState };
