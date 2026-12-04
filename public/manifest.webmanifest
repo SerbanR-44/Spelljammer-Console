@@ -1,0 +1,9 @@
+{
+  "name": "Spelljammer Ship Console",
+  "short_name": "Spelljammer",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#061019",
+  "theme_color": "#08131d",
+  "description": "Synchronized multiplayer ship console for a Spelljammer crew."
+}

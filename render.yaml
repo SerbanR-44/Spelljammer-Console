@@ -4,8 +4,8 @@ services:
     runtime: node
     plan: free
     buildCommand: echo "No dependencies to install"
-    startCommand: node server.js
-    healthCheckPath: /api/health
+    startCommand: npm start
+    healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: 20

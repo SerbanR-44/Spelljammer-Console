@@ -1,72 +1,39 @@
-# Spelljammer Multiplayer Console — Combat Intel + Random System Damage
+# Spelljammer Multiplayer Console — Engineer & Ammo Capacity Update
 
-A mobile-first, synchronized ship console for a Spelljammer table. It runs on **Node.js 20+ with no third-party dependencies**. The DM creates a room; players join from phones as Captain, Pilot, Gunner, Engineer, or Lookout.
+A dependency-free Node.js 20 multiplayer ship console. The server is authoritative and synchronizes crew stations through WebSockets.
 
-## This build adds
+## What changed
 
-### Selective enemy-system intelligence
+### Engineer tab layout
 
-- Every enemy has independent ship systems.
-- The DM can reveal **each individual enemy system** to the Lookout.
-- A revealed system appears as an integrity **percentage**; unrevealed systems show `CLASSIFIED`.
-- Hull, Shields, AC, and Weapons remain separate disclosure controls.
-- Exact enemy HP is removed by the server before Lookout data is sent.
+- The Engineer station is a dedicated, correctly positioned tab.
+- The systems list is the primary panel and remains visible instead of being clipped by the action sidebar.
+- Desktop uses a wide systems column with a damage-control sidebar.
+- Tablet stacks the panels, with systems first.
+- Phone uses a fixed bottom station bar and a single-column systems list.
+- Players see system integrity percentages and conditions; the DM sees exact HP.
 
-### Player-ship upgrade combat bonuses
+### Maximum ammunition
 
-Every player-ship upgrade has separate fields for:
-
-- Hull bonus
-- Shield bonus
-- **To Hit bonus**
-- **+Damage bonus**
-
-To Hit bonuses combine with Pilot speed and maneuver modifiers. +Damage is added to every player weapon after Weapon Controls dice reductions.
-
-### Random system damage
-
-The Gunner firing sequence is:
-
-1. Select enemy ship.
-2. Select an eligible player weapon.
-3. Enter actual rolled damage.
-4. Fire at the ship.
-
-The Gunner no longer selects an enemy system. The server randomly chooses one of the target ship's operational systems. Enemy shields absorb damage first; overflow affects the randomly selected system. The combat log records the enemy, weapon, randomly hit system, and shield/system damage split.
-
-Incoming damage to the player ship works the same way: the DM enters damage and may choose whether it bypasses shields, but the affected player system is selected randomly by the server.
-
-## Preserved gameplay
-
-- Live room synchronization over Server-Sent Events
-- Captain-to-crew private orders and status updates
-- Pilot cardinal headings, speed drop-down, maneuvers, and directional firing arcs
-- Speed and maneuver To Hit modifiers
-- Helm-based speed limits
-- Weapon Controls dice reduction per 25% integrity lost
-- Engineer system and hull repairs (1 supply restores 10 HP)
-- Player and enemy systems, directional weapons, and upgrades
-- Gunner ammunition and reload controls
-- Condition-only enemy board for ordinary players
-- Created Ships template library
-- DM save/load/new ship controls
-- Automatic Green/Yellow/Red alert level
-- Player role switching
-- PWA shell, Dockerfile, and Render blueprint
+- Every player weapon has a **base maximum ammo** set when the DM installs it.
+- Every weapon card shows **current / effective maximum ammo**.
+- The DM upgrade form has a **Max ammo / weapon** value.
+- Ammo upgrades apply to every current and future player-ship weapon.
+- Installing a capacity upgrade does not create ammunition; the Gunner reloads to the new maximum.
+- Removing an upgrade safely clamps current ammunition to the reduced maximum.
+- Maximum ammo, base capacity, current ammo, and upgrade capacity are included in campaign JSON saves and local DM autosaves.
 
 ## Run locally
+
+Requires Node.js 20 or newer. There are no external packages to install.
 
 ```bash
 npm start
 ```
 
-Open:
+Open `http://localhost:3000`.
 
-```text
-http://localhost:3000
-```
-
-The DM creates a room and shares the five-character room code. Players on the same network use the host laptop's LAN address, for example `http://192.168.1.20:3000`. For remote players, deploy the project to a Node-compatible host such as Render.
+The DM creates a room and shares the five-character code. Players can join as Captain, Pilot, Gunner, Engineer, or Lookout. To join the DM console from another device, choose **DM console** and use the room's DM PIN.
 
 ## Test
 
@@ -74,8 +41,29 @@ The DM creates a room and shares the five-character room code. Players on the sa
 npm test
 ```
 
-The tests cover selective Lookout disclosures, privacy filtering, player upgrade combat bonuses, random enemy and player system damage, shield overflow, Weapon Controls scaling, Helm speed limits, hull derivation, and live HTTP startup.
+The automated tests cover maximum-ammo upgrades, reloading, capacity reduction, save normalization, random system damage, weapon-control damage scaling, Engineer repairs and layout, privacy filtering, Lookout disclosure, and HTTP startup.
 
-## Important persistence note
+## Deploy to Render
 
-Rooms are held in server memory, so a server restart clears active rooms. Use the DM **Saves** tab to download a JSON campaign save before shutting down, then load it into a newly created room next session.
+1. Upload this folder to a GitHub repository.
+2. In Render, create a new **Blueprint**.
+3. Connect the repository.
+4. Render reads `render.yaml` and starts the service.
+
+The service stores active rooms in memory. Use **DM → Saves → Save Ship JSON** at the end of a session. In the next room, use **Load Ship JSON** to restore it.
+
+## Gameplay retained
+
+- Live rooms and role switching
+- Captain-to-crew orders
+- Pilot cardinal headings, speed, maneuver, and engagement side
+- Speed/maneuver/upgrade attack modifiers
+- Directional weapons
+- Weapon-Control dice degradation
+- Gunner fire and reload
+- Random operational-system damage for player and enemy ships
+- Engineer system and hull repairs
+- Enemy contacts and server-filtered Lookout intelligence
+- Independent Hull, Shields, AC, Weapons, and individual-System disclosures
+- DM ship systems, weapons, upgrades, resources, enemy management, and reusable Created Ships
+- JSON save/load, local DM autosave, PWA support, Docker, and Render configuration

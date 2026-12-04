@@ -3,61 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#07111d">
-  <title>Spelljammer Multiplayer Console</title>
-  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#08131d">
+  <title>Spelljammer Ship Console</title>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
 </head>
 <body>
   <div class="stars" aria-hidden="true"></div>
-  <main id="lobby" class="lobby shell">
+  <main id="lobby" class="lobby wrap">
     <section class="hero panel">
-      <p class="eyebrow">WILDSPACE COMMAND NETWORK</p>
-      <h1>Spelljammer<br><span>Combat Console</span></h1>
-      <p class="lede">A synchronized station console for captains, pilots, gunners, engineers, lookouts, and the Dungeon Master.</p>
-      <div class="feature-strip"><span>LIVE CREW</span><span>SYSTEM TARGETING</span><span>SELECTIVE INTEL</span></div>
+      <p class="eyebrow">MULTIPLAYER TACTICAL NETWORK</p>
+      <h1>Spelljammer <span>Ship Console</span></h1>
+      <p>Captain the bridge, fly the helm, fire batteries, repair systems, and identify hostile vessels in one synchronized console.</p>
     </section>
-    <section class="panel auth-panel">
-      <div class="mode-tabs" role="tablist">
-        <button class="mode active" data-mode="join">Join ship</button>
-        <button class="mode" data-mode="create">Create as DM</button>
-      </div>
-      <form id="join-form" class="form-stack">
-        <label>Room code<input name="code" maxlength="5" placeholder="K7M4Q" required autocomplete="off"></label>
-        <label>Your name<input name="name" maxlength="40" placeholder="Crew name" required></label>
-        <label>Station<select name="role"><option>Captain</option><option>Pilot</option><option>Gunner</option><option>Engineer</option><option>Lookout</option><option>DM</option></select></label>
-        <label class="dm-pin hidden">DM PIN<input name="pin" type="password" inputmode="numeric" maxlength="8"></label>
-        <button class="primary" type="submit">CONNECT TO SHIP</button>
+    <section class="lobby-grid">
+      <form id="create-form" class="panel form-card">
+        <h2>Create ship room</h2>
+        <label>DM name<input name="name" value="Dungeon Master" required maxlength="40"></label>
+        <label>Ship name<input name="shipName" value="The Astral Wren" required maxlength="60"></label>
+        <label>DM PIN<input name="dmPin" value="2468" required inputmode="numeric" maxlength="12"></label>
+        <button class="primary" type="submit">Create command room</button>
       </form>
-      <form id="create-form" class="form-stack hidden">
-        <label>DM name<input name="name" maxlength="40" placeholder="Dungeon Master" required></label>
-        <label>Ship name<input name="shipName" maxlength="60" value="The Astral Wren" required></label>
-        <label>DM PIN<input name="pin" type="password" inputmode="numeric" minlength="4" maxlength="8" placeholder="4–8 digits" required></label>
-        <button class="primary" type="submit">INITIALIZE SHIP</button>
+      <form id="join-form" class="panel form-card">
+        <h2>Join crew</h2>
+        <label>Crew name<input name="name" required maxlength="40"></label>
+        <label>Room code<input name="code" required maxlength="8" autocapitalize="characters"></label>
+        <label>Station<select name="role"><option value="captain">Captain</option><option value="pilot">Pilot</option><option value="gunner">Gunner</option><option value="engineer">Engineer</option><option value="lookout">Lookout</option><option value="dm">DM console</option></select></label>
+        <label class="dm-pin hidden">DM PIN<input name="dmPin" inputmode="numeric" maxlength="12"></label>
+        <button class="primary" type="submit">Join ship</button>
       </form>
-      <p id="lobby-error" class="error" role="alert"></p>
     </section>
   </main>
 
-  <div id="console" class="console hidden">
+  <main id="console" class="console hidden">
     <header class="topbar">
-      <div>
-        <p class="eyebrow">SPELLJAMMER COMMAND</p>
-        <h2 id="ship-name">Ship</h2>
-      </div>
-      <div class="room-badge"><small>ROOM</small><strong id="room-code">-----</strong></div>
-      <div class="header-role">
-        <label>Station<select id="role-select"></select></label>
-        <button id="disconnect" class="ghost compact">EXIT</button>
-      </div>
+      <div><p class="eyebrow">LIVE SHIP NETWORK</p><h1 id="ship-name">Ship Console</h1></div>
+      <div class="top-actions"><span id="connection" class="chip warning">Connecting</span><span id="room-code" class="room-code"></span><label class="role-switch">Role<select id="role-select"></select></label></div>
     </header>
     <section id="status-strip" class="status-strip"></section>
-    <nav id="tabs" class="tabs" aria-label="Station tabs"></nav>
-    <main id="view" class="view"></main>
+    <nav id="tabs" class="tabs" aria-label="Stations"></nav>
+    <section id="view" class="view" aria-live="polite"></section>
     <div id="toast" class="toast hidden" role="status"></div>
-  </div>
+  </main>
 
-  <template id="empty-template"><section class="panel empty"><h3>NO DATA</h3><p>Nothing is available for this station yet.</p></section></template>
+  <input id="load-file" type="file" accept="application/json" hidden>
   <script src="/app.js" defer></script>
 </body>
 </html>
