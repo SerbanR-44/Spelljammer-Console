@@ -3,71 +3,43 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#08131f">
+  <meta name="theme-color" content="#0b1930">
   <title>Spelljammer Command Console</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/styles.css?v=650">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="stars" aria-hidden="true"></div>
-  <header class="site-header">
-    <div>
-      <p class="eyebrow">ASTRAL FLEET // LIVE LINK</p>
-      <h1>Spelljammer Command Console</h1>
+  <section id="lobby" class="lobby shell">
+    <div class="brand"><span class="brand-mark">✦</span><div><p class="eyebrow">ASTRAL NAVY</p><h1>Spelljammer Command Console</h1></div></div>
+    <p class="lede">Create a synchronized command room or join an existing crew.</p>
+    <div id="lobbyStatus" class="status">Ready</div>
+    <div class="lobby-grid">
+      <form id="createForm" class="panel">
+        <p class="eyebrow">SHIP MASTER</p><h2>Create command room</h2>
+        <label>Your name<input name="name" value="Ship Master" maxlength="40" required></label>
+        <label>Ship name<input name="shipName" value="The Astral Wren" maxlength="60" required></label>
+        <button class="primary" type="submit">Create command room</button>
+      </form>
+      <form id="joinForm" class="panel">
+        <p class="eyebrow">CREW ACCESS</p><h2>Join command room</h2>
+        <label>Room code<input name="code" maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="A7K2Q" required></label>
+        <label>Your name<input name="name" maxlength="40" placeholder="Crew name" required></label>
+        <label>Station<select name="role"><option value="captain">Captain</option><option value="pilot">Pilot</option><option value="gunner">Gunner</option><option value="engineer">Engineer</option><option value="lookout">Lookout</option></select></label>
+        <button class="primary" type="submit">Join ship</button>
+      </form>
     </div>
-    <div id="network-pill" class="pill pending" aria-live="polite"><span></span><b>Checking server…</b></div>
-  </header>
+  </section>
 
-  <main id="lobby" class="lobby shell">
-    <section class="hero panel">
-      <div>
-        <p class="eyebrow">RELIABLE ROOM TRANSPORT</p>
-        <h2>Bring the whole crew onto one live ship.</h2>
-        <p>Room creation uses a normal HTTPS request, so it works behind Render, home routers, mobile networks, and proxies without waiting for a WebSocket handshake.</p>
-      </div>
-      <div class="signal-art" aria-hidden="true"><span></span><span></span><span></span><i>HTTP + LIVE SYNC</i></div>
-    </section>
-
-    <div id="lobby-message" class="message hidden" role="alert"></div>
-
-    <section class="lobby-grid">
-      <form id="create-form" class="panel form-card">
-        <p class="eyebrow">HOST / DUNGEON MASTER</p>
-        <h2>Create command room</h2>
-        <label>Your name<input id="create-player-name" autocomplete="name" value="Dungeon Master" required maxlength="50"></label>
-        <label>Player ship<input id="create-ship-name" value="The Astral Wren" required maxlength="60"></label>
-        <label>DM PIN <span class="hint">4 digits</span><input id="create-dm-pin" inputmode="numeric" pattern="[0-9]{4}" value="1234" required maxlength="4"></label>
-        <button id="create-room" class="primary" type="submit">Create command room</button>
-        <p class="microcopy">The button always reports success or a visible error. It never waits silently.</p>
-      </form>
-
-      <form id="join-form" class="panel form-card">
-        <p class="eyebrow">CREW LINK</p>
-        <h2>Join a command room</h2>
-        <label>Your name<input id="join-player-name" autocomplete="name" placeholder="Crew member" required maxlength="50"></label>
-        <label>Room code<input id="join-code" class="code-input" autocomplete="off" autocapitalize="characters" placeholder="A7K9Q" required maxlength="5"></label>
-        <label>Role<select id="join-role">
-          <option value="captain">Captain</option><option value="pilot">Pilot</option><option value="gunner">Gunner</option><option value="engineer">Engineer</option><option value="lookout">Lookout</option><option value="crew">Crew</option><option value="dm">DM (PIN required)</option>
-        </select></label>
-        <label id="join-pin-row" class="hidden">DM PIN<input id="join-dm-pin" inputmode="numeric" maxlength="4"></label>
-        <button id="join-room" type="submit">Join room</button>
-      </form>
-    </section>
+  <main id="console" class="hidden">
+    <header class="topbar">
+      <div><p class="eyebrow">COMMAND ROOM <span id="roomCode"></span></p><h1 id="shipName"></h1></div>
+      <div class="header-stats"><span id="alertBadge" class="badge">GREEN</span><span>Hull <b id="hullStat">—</b></span><span>Shields <b id="shieldStat">—</b></span><span>Round <b id="roundStat">1</b></span></div>
+      <button id="leaveBtn" class="ghost">Leave</button>
+    </header>
+    <nav id="stationNav" class="station-nav"></nav>
+    <div id="notice" class="notice hidden"></div>
+    <section id="view" class="view shell"></section>
   </main>
-
-  <main id="console" class="console hidden">
-    <section class="command-bar">
-      <div><p class="eyebrow">COMMAND ROOM</p><h2 id="ship-title">—</h2></div>
-      <div class="room-code"><small>ROOM CODE</small><strong id="room-code">—</strong><button id="copy-code" class="ghost compact" type="button">Copy</button></div>
-      <div class="identity"><small id="my-role">—</small><strong id="my-name">—</strong><button id="leave-room" class="ghost compact" type="button">Leave</button></div>
-    </section>
-    <section id="ship-summary" class="summary-grid"></section>
-    <nav id="tabs" class="tabs" aria-label="Station tabs"></nav>
-    <div id="app-message" class="message hidden" role="status"></div>
-    <section id="tab-content" class="tab-content"></section>
-  </main>
-
-  <footer>Spelljammer Console v6.5.0 · finite weapon reserves · HTTPS room creation</footer>
-  <script src="/app.js?v=650" defer></script>
+  <script src="/app.js" defer></script>
 </body>
 </html>
