@@ -1,8 +1,8 @@
 {
-  "name": "spelljammer-multiplayer-console-room-fix",
-  "version": "6.4.1",
+  "name": "spelljammer-multiplayer-console-ammo-reserve",
+  "version": "6.5.0",
   "private": true,
-  "description": "Multiplayer Spelljammer ship console with reliable HTTP room creation and SSE synchronization",
+  "description": "Multiplayer Spelljammer ship console with per-weapon magazines, reserve ammunition, and upgrade scaling",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

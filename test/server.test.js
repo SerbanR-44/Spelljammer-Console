@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { createServer, rooms, defaultState, effectiveWeapon, maxSpeed } = require('../server');
 
 async function withServer(fn) {
@@ -86,6 +88,85 @@ test('gunner attack chooses a random enemy system and spends ammo', async () => 
   assert.equal(result.data.state.ship.weapons.find(w=>w.id===weaponId).ammo, 3);
   assert.match(result.data.state.log.at(-1).text, /random hit/i);
 }));
+
+test('reload fills the magazine by transferring exactly the missing rounds from reserve', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
+  const weapon = created.state.fullState.ship.weapons[0];
+  weapon.ammo = 1;
+  weapon.reserveAmmo = 10;
+  await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmUpsertWeapon',payload:{weapon}})});
+  const gunner = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Gunner',role:'gunner'})})).data;
+  const result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':gunner.sessionId},body:JSON.stringify({type:'reloadWeapon',payload:{weaponId:weapon.id}})});
+  const reloaded = result.data.state.ship.weapons.find(w => w.id === weapon.id);
+  assert.equal(reloaded.ammo, 4);
+  assert.equal(reloaded.reserveAmmo, 7);
+  assert.equal(reloaded.canReload, false);
+  assert.match(result.data.state.log.at(-1).text, /3 rounds moved from reserve \(7 remaining\)/);
+}));
+
+test('reload is partial when reserve is low and is rejected after reserve reaches zero', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
+  const weapon = created.state.fullState.ship.weapons[0];
+  weapon.ammo = 0;
+  weapon.reserveAmmo = 2;
+  await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmUpsertWeapon',payload:{weapon}})});
+  const gunner = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Gunner',role:'gunner'})})).data;
+  const first = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':gunner.sessionId},body:JSON.stringify({type:'reloadWeapon',payload:{weaponId:weapon.id}})});
+  const partial = first.data.state.ship.weapons.find(w => w.id === weapon.id);
+  assert.equal(partial.ammo, 2);
+  assert.equal(partial.reserveAmmo, 0);
+  assert.equal(partial.canReload, false);
+  const second = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':gunner.sessionId},body:JSON.stringify({type:'reloadWeapon',payload:{weaponId:weapon.id}})});
+  assert.equal(second.response.status, 400);
+  assert.match(second.data.error, /no reserve ammunition/i);
+}));
+
+test('DM can replenish one weapon reserve and reserve upgrades affect every weapon', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
+  const weapon = created.state.fullState.ship.weapons[0];
+  weapon.reserveAmmo = 5;
+  weapon.baseMaxReserveAmmo = 20;
+  let result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmUpsertWeapon',payload:{weapon}})});
+  let edited = result.data.state.ship.weapons.find(w => w.id === weapon.id);
+  assert.equal(edited.reserveAmmo, 5);
+  assert.equal(edited.maxReserveAmmo, 20);
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmAddUpgrade',payload:{upgrade:{name:'Expanded Ammunition Stores',maxAmmo:2,reserveAmmo:6}}})});
+  assert.deepEqual(result.data.state.ship.weapons.map(w => w.maxAmmo), [6, 6]);
+  assert.deepEqual(result.data.state.ship.weapons.map(w => w.reserveAmmo), [11, 18]);
+  assert.deepEqual(result.data.state.ship.weapons.map(w => w.maxReserveAmmo), [26, 18]);
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmUpsertWeapon',payload:{weapon:{name:'Forward Bombard',damage:'2d10',mount:'Front',ammo:2,baseMaxAmmo:2,reserveAmmo:8,baseMaxReserveAmmo:8,status:'Operational'}}})});
+  assert.equal(result.data.state.ship.weapons[2].reserveAmmo, 14, 'future weapons receive the installed reserve upgrade');
+  assert.equal(result.data.state.ship.weapons[2].maxReserveAmmo, 14);
+  const upgradeId = result.data.state.ship.upgrades[0].id;
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmRemoveUpgrade',payload:{upgradeId}})});
+  assert.deepEqual(result.data.state.ship.weapons.map(w => w.maxAmmo), [4, 4, 2]);
+  assert.deepEqual(result.data.state.ship.weapons.map(w => w.reserveAmmo), [5, 12, 8]);
+  assert.deepEqual(result.data.state.ship.weapons.map(w => w.maxReserveAmmo), [20, 12, 8]);
+}));
+
+test('legacy saves gain finite reserves and new reserve fields survive save migration', () => {
+  const oldSave = defaultState('Legacy Ship');
+  oldSave.schemaVersion = 4;
+  delete oldSave.ship.weapons[0].reserveAmmo;
+  delete oldSave.ship.weapons[0].baseMaxReserveAmmo;
+  const migrated = require('../server').migrateState(oldSave);
+  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.ship.weapons[0].baseMaxReserveAmmo, migrated.ship.weapons[0].baseMaxAmmo * 3);
+  assert.equal(migrated.ship.weapons[0].reserveAmmo, migrated.ship.weapons[0].baseMaxReserveAmmo);
+  migrated.ship.upgrades.push({id:'reserve-upgrade',name:'Reserve Racks',hull:0,shields:0,toHit:0,damage:0,maxAmmo:0,reserveAmmo:4});
+  const savedAgain = require('../server').migrateState(JSON.parse(JSON.stringify(migrated)));
+  assert.equal(savedAgain.ship.upgrades[0].reserveAmmo, 4);
+  assert.equal(effectiveWeapon(savedAgain.ship, savedAgain.ship.weapons[0], savedAgain.pilot).maxReserveAmmo, 16);
+});
+
+test('Gunner and DM interfaces expose magazine, reserve, reload, and reserve-upgrade controls', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  assert.match(app, /Magazine \$\{w\.ammo\}\/\$\{w\.maxAmmo\}/);
+  assert.match(app, /Reserve \$\{w\.reserveAmmo\}\/\$\{w\.maxReserveAmmo\}/);
+  assert.match(app, /Reload from reserve/);
+  assert.match(app, /Current reserve ammo \(DM\)/);
+  assert.match(app, /Reserve ammo \/ weapon/);
+});
 
 test('weapon dice degrade by one per complete 25% Weapon Controls loss', () => {
   const state = defaultState();

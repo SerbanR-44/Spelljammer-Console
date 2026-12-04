@@ -1,8 +1,20 @@
-# Spelljammer Multiplayer Console — Room Creation Fix
+# Spelljammer Multiplayer Console — Magazine & Reserve Ammunition
 
-This replacement keeps the multiplayer ship-console feature set while changing the network path that caused **Create command room** to appear unresponsive.
+This build keeps the working HTTPS room-creation path and the existing multiplayer UI while adding finite reserve ammunition to every weapon.
 
-## What changed
+## Ammunition model
+
+- Every player weapon has a **loaded magazine**, a **maximum magazine capacity**, a **reserve**, and a **maximum reserve capacity**.
+- Firing spends one round from the loaded magazine only.
+- Reloading transfers only the ammunition needed to fill the magazine and subtracts exactly that amount from the reserve.
+- If the reserve contains less than a full reload, the reload is partial.
+- At zero reserve, reloading is blocked until the DM adds ammunition.
+- The DM can edit each weapon's loaded ammunition, base magazine capacity, current reserve, and base reserve capacity.
+- Player-ship upgrades have separate **Magazine capacity / weapon** and **Reserve ammo / weapon** values.
+- Installing a reserve upgrade increases current and maximum reserve for every existing and future weapon; removing it reverses that amount and safely clamps the remaining reserve.
+- Older save files without reserve fields are migrated with a reserve capacity equal to three base magazines per weapon.
+
+## Networking retained
 
 - Room creation and all commands use normal **HTTPS requests**.
 - Live updates use **Server-Sent Events (SSE)** with automatic reconnection.
@@ -45,11 +57,11 @@ After deployment, open the site in a normal browser tab once. If an older instal
 
 - Captain-to-crew private orders with acknowledge/complete status
 - Pilot heading, speed, maneuver, firing side, Helm restrictions, and attack modifiers
-- Gunner target selection, directional mounts, ammunition, maximum ammunition, reloads, Weapon Controls dice reduction, and manual rolled damage
+- Gunner target selection, directional mounts, loaded/maximum ammunition, finite reserves, partial reloads, Weapon Controls dice reduction, and manual rolled damage
 - Random subsystem damage for both player and enemy ships
 - Engineer system and hull repairs; one supply restores up to 10 HP
 - DM-editable player and enemy systems, exact HP, shields, weapons, upgrades, supplies, and damage
-- Player upgrades for hull, shields, To Hit, +Damage, and maximum ammo per weapon
+- Player upgrades for hull, shields, To Hit, +Damage, magazine capacity, and reserve ammunition per weapon
 - Lookout disclosures for Hull, Shields, AC, Weapons, and individual enemy systems; HP intelligence is percentage-only
 - Enemy ship templates in Created Ships
 - JSON save/load, New Ship, and DM local autosave
@@ -61,7 +73,7 @@ After deployment, open the site in a normal browser tab once. If an older instal
 npm test
 ```
 
-The test suite covers HTTP room creation, room state retrieval, SSE synchronization, joining, role changes, authorization, random system damage, Gunner fire, Weapon Controls damage scaling, and Helm speed limits.
+The test suite covers HTTP room creation, room state retrieval, SSE synchronization, joining, role changes, authorization, random system damage, Gunner fire, full and partial reserve reloads, empty-reserve rejection, DM reserve edits, reserve upgrades, save migration, Weapon Controls damage scaling, and Helm speed limits.
 
 ## Persistence note
 
