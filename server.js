@@ -52,18 +52,19 @@ function defaultSystems() {
 
 function defaultState(shipName = 'The Astral Wren') {
   return {
-    schemaVersion: 6,
+    schemaVersion: 7,
     ship: {
       name: text(shipName, 60) || 'The Astral Wren',
       shields: { current: 100, max: 100 },
       repairSupplies: 12,
       systems: defaultSystems(),
       weapons: [
-        { id: id('wpn'), name: 'Port Ballista', damage: '4d10', mount: 'Port', ammo: 4, baseMaxAmmo: 4, reserveAmmo: 12, baseMaxReserveAmmo: 12, status: 'Operational', upgrade: { toHit: 0, damage: 0 } },
-        { id: id('wpn'), name: 'Starboard Ballista', damage: '4d10', mount: 'Starboard', ammo: 4, baseMaxAmmo: 4, reserveAmmo: 12, baseMaxReserveAmmo: 12, status: 'Operational', upgrade: { toHit: 0, damage: 0 } }
+        { id: id('wpn'), name: 'Port Ballista', damage: '4d10', mount: 'Port', ammo: 4, baseMaxAmmo: 4, reserveAmmo: 12, baseMaxReserveAmmo: 12, status: 'Operational', upgrades: [] },
+        { id: id('wpn'), name: 'Starboard Ballista', damage: '4d10', mount: 'Starboard', ammo: 4, baseMaxAmmo: 4, reserveAmmo: 12, baseMaxReserveAmmo: 12, status: 'Operational', upgrades: [] }
       ],
       upgrades: []
     },
+    upgradeLibrary: [],
     pilot: { speed: 0, maneuver: 'Hold Course', heading: 'N', engagementSide: 'Front' },
     enemies: [],
     templates: [],
@@ -129,6 +130,14 @@ function upgradeSums(ship) {
   }, { toHit: 0, damage: 0, maxAmmo: 0, reserveAmmo: 0 });
 }
 
+function weaponUpgradeSums(weapon) {
+  return (weapon.upgrades || []).reduce((sum, upgrade) => {
+    sum.toHit += Number(upgrade.toHit || 0);
+    sum.damage += Number(upgrade.damage || 0);
+    return sum;
+  }, { toHit: 0, damage: 0 });
+}
+
 function parseDice(notation) {
   const match = /^\s*(\d+)d(\d+)(?:\s*([+-])\s*(\d+))?\s*$/i.exec(String(notation || ''));
   if (!match) return null;
@@ -147,10 +156,7 @@ function effectiveWeapon(ship, weapon, pilot) {
   const lostQuarters = Math.floor((100 - controlPercent + 0.0001) / 25);
   const parsed = parseDice(weapon.damage);
   const bonuses = upgradeSums(ship);
-  const weaponUpgrade = {
-    toHit: Number(weapon.upgrade?.toHit || 0),
-    damage: Number(weapon.upgrade?.damage || 0)
-  };
+  const weaponUpgrade = weaponUpgradeSums(weapon);
   const pilotBonus = Number(SPEED_MODIFIERS[pilot.speed] ?? -5) + Number(MANEUVER_MODIFIERS[pilot.maneuver] ?? 0);
   const totalDamageBonus = bonuses.damage + weaponUpgrade.damage;
   const dice = parsed ? { ...parsed, count: parsed.count - lostQuarters } : null;
@@ -161,6 +167,7 @@ function effectiveWeapon(ship, weapon, pilot) {
   const attackModifier = pilotBonus + bonuses.toHit + weaponUpgrade.toHit;
   return {
     ...weapon,
+    upgrade: weaponUpgrade,
     maxAmmo: maximumAmmo,
     ammo: loadedAmmo,
     maxReserveAmmo: maximumReserveAmmo,
@@ -226,6 +233,7 @@ function stateFor(room, session) {
     },
     enemies: isDm ? state.enemies : state.enemies.map(e => sanitizeEnemyForPlayer(e, session.role)),
     templates: isDm ? state.templates : [],
+    upgradeLibrary: isDm ? state.upgradeLibrary : [],
     orders: state.orders.filter(o => isDm || session.role === 'captain' || o.toSession === session.id || o.toRole === session.role),
     log: state.log.slice(-100)
   };
@@ -289,6 +297,12 @@ function normalizeWeapon(raw, existing) {
   const maxAmmo = Math.max(0, Math.floor(Number(raw.baseMaxAmmo ?? raw.maxAmmo ?? existing?.baseMaxAmmo ?? 1)));
   const legacyReserve = Math.max(0, maxAmmo * 3);
   const maxReserveAmmo = Math.max(0, Math.floor(Number(raw.baseMaxReserveAmmo ?? raw.maxReserveAmmo ?? existing?.baseMaxReserveAmmo ?? legacyReserve)));
+  const legacyToHit = Math.floor(Number(raw.upgrade?.toHit ?? raw.weaponToHit ?? existing?.upgrade?.toHit ?? 0) || 0);
+  const legacyDamage = Math.floor(Number(raw.upgrade?.damage ?? raw.weaponDamage ?? existing?.upgrade?.damage ?? 0) || 0);
+  let upgrades;
+  if (Array.isArray(raw.upgrades)) upgrades = raw.upgrades.map(upgrade => normalizeWeaponUpgrade(upgrade));
+  else if (Array.isArray(existing?.upgrades)) upgrades = existing.upgrades.map(upgrade => normalizeWeaponUpgrade(upgrade, upgrade));
+  else upgrades = legacyToHit || legacyDamage ? [normalizeWeaponUpgrade({ name: 'Legacy weapon upgrade', toHit: legacyToHit, damage: legacyDamage })] : [];
   return {
     id: existing?.id || id('wpn'),
     name: text(raw.name ?? existing?.name ?? 'Weapon', 60) || 'Weapon',
@@ -299,10 +313,16 @@ function normalizeWeapon(raw, existing) {
     reserveAmmo: clamp(Math.floor(Number(raw.reserveAmmo ?? existing?.reserveAmmo ?? maxReserveAmmo)), 0, maxReserveAmmo + 999),
     baseMaxReserveAmmo: maxReserveAmmo,
     status: text(raw.status ?? existing?.status ?? 'Operational', 30) || 'Operational',
-    upgrade: {
-      toHit: Math.floor(Number(raw.upgrade?.toHit ?? raw.weaponToHit ?? existing?.upgrade?.toHit ?? 0) || 0),
-      damage: Math.floor(Number(raw.upgrade?.damage ?? raw.weaponDamage ?? existing?.upgrade?.damage ?? 0) || 0)
-    }
+    upgrades
+  };
+}
+
+function normalizeWeaponUpgrade(raw, existing) {
+  return {
+    id: existing?.id || id('wupg'),
+    name: text(raw.name ?? existing?.name ?? 'Weapon upgrade', 60) || 'Weapon upgrade',
+    toHit: Math.floor(Number(raw.toHit ?? existing?.toHit ?? 0) || 0),
+    damage: Math.floor(Number(raw.damage ?? existing?.damage ?? 0) || 0)
   };
 }
 
@@ -317,6 +337,28 @@ function normalizeUpgrade(raw, existing) {
     maxAmmo: Math.floor(Number(raw.maxAmmo ?? existing?.maxAmmo ?? 0) || 0),
     reserveAmmo: Math.floor(Number(raw.reserveAmmo ?? existing?.reserveAmmo ?? 0) || 0)
   };
+}
+
+function normalizeUpgradePreset(raw, existing) {
+  const kind = (raw.kind ?? existing?.kind) === 'ship' ? 'ship' : 'weapon';
+  const preset = {
+    id: existing?.id || id('preset'),
+    kind,
+    name: text(raw.name ?? existing?.name ?? (kind === 'ship' ? 'Ship upgrade' : 'Weapon upgrade'), 60) || 'Upgrade preset',
+    hull: Math.floor(Number(raw.hull ?? existing?.hull ?? 0) || 0),
+    shields: Math.floor(Number(raw.shields ?? existing?.shields ?? 0) || 0),
+    toHit: Math.floor(Number(raw.toHit ?? existing?.toHit ?? 0) || 0),
+    damage: Math.floor(Number(raw.damage ?? existing?.damage ?? 0) || 0),
+    maxAmmo: Math.floor(Number(raw.maxAmmo ?? existing?.maxAmmo ?? 0) || 0),
+    reserveAmmo: Math.floor(Number(raw.reserveAmmo ?? existing?.reserveAmmo ?? 0) || 0)
+  };
+  if (kind === 'weapon') {
+    preset.hull = 0;
+    preset.shields = 0;
+    preset.maxAmmo = 0;
+    preset.reserveAmmo = 0;
+  }
+  return preset;
 }
 
 function applyCapacityUpgrade(ship, upgrade, direction) {
@@ -382,6 +424,7 @@ function migrateState(raw, fallbackName) {
   if (Array.isArray(ship.systems) && ship.systems.length) fresh.ship.systems = ship.systems.map(s => normalizeSystem(s));
   if (Array.isArray(ship.weapons)) fresh.ship.weapons = ship.weapons.map(w => normalizeWeapon(w));
   if (Array.isArray(ship.upgrades)) fresh.ship.upgrades = ship.upgrades.map(u => normalizeUpgrade(u));
+  if (Array.isArray(raw.upgradeLibrary)) fresh.upgradeLibrary = raw.upgradeLibrary.slice(0, 200).map(preset => normalizeUpgradePreset(preset));
   capWeaponAmmo(fresh.ship);
   fresh.pilot = {
     speed: clamp(Math.floor(Number(raw.pilot?.speed ?? 0)), 0, 8),
@@ -552,6 +595,26 @@ function handleAction(room, session, type, payload = {}) {
       state.ship.weapons = state.ship.weapons.filter(w => w.id !== payload.weaponId);
       break;
     }
+    case 'dmAddWeaponUpgrade': {
+      requireDm(session);
+      const weapon = state.ship.weapons.find(w => w.id === payload.weaponId);
+      if (!weapon) throw new Error('Weapon not found.');
+      const upgrade = normalizeWeaponUpgrade(payload.upgrade || {});
+      weapon.upgrades = Array.isArray(weapon.upgrades) ? weapon.upgrades : [];
+      weapon.upgrades.push(upgrade);
+      log(room, `DM installed ${upgrade.name} on ${weapon.name}.`);
+      break;
+    }
+    case 'dmRemoveWeaponUpgrade': {
+      requireDm(session);
+      const weapon = state.ship.weapons.find(w => w.id === payload.weaponId);
+      if (!weapon) throw new Error('Weapon not found.');
+      const upgrade = (weapon.upgrades || []).find(item => item.id === payload.upgradeId);
+      if (!upgrade) throw new Error('Weapon upgrade not found.');
+      weapon.upgrades = weapon.upgrades.filter(item => item.id !== upgrade.id);
+      log(room, `DM removed ${upgrade.name} from ${weapon.name}.`);
+      break;
+    }
     case 'dmAddUpgrade': {
       requireDm(session);
       const upgrade = normalizeUpgrade(payload.upgrade || {});
@@ -571,6 +634,42 @@ function handleAction(room, session, type, payload = {}) {
       adjustReserveForUpgrade(state.ship, upgrade, -1);
       capWeaponAmmo(state.ship);
       log(room, `DM removed upgrade ${upgrade.name}.`);
+      break;
+    }
+    case 'dmSaveUpgradePreset': {
+      requireDm(session);
+      const preset = normalizeUpgradePreset(payload.preset || {});
+      state.upgradeLibrary.push(preset);
+      log(room, `DM saved ${preset.name} to the upgrade library.`);
+      break;
+    }
+    case 'dmDeleteUpgradePreset': {
+      requireDm(session);
+      const preset = state.upgradeLibrary.find(item => item.id === payload.presetId);
+      if (!preset) throw new Error('Upgrade preset not found.');
+      state.upgradeLibrary = state.upgradeLibrary.filter(item => item.id !== preset.id);
+      log(room, `DM deleted ${preset.name} from the upgrade library.`);
+      break;
+    }
+    case 'dmApplyUpgradePreset': {
+      requireDm(session);
+      const preset = state.upgradeLibrary.find(item => item.id === payload.presetId);
+      if (!preset) throw new Error('Upgrade preset not found.');
+      if (preset.kind === 'weapon') {
+        const weapon = state.ship.weapons.find(item => item.id === payload.weaponId);
+        if (!weapon) throw new Error('Select a weapon for this preset.');
+        const upgrade = normalizeWeaponUpgrade(preset);
+        weapon.upgrades = Array.isArray(weapon.upgrades) ? weapon.upgrades : [];
+        weapon.upgrades.push(upgrade);
+        log(room, `DM installed saved upgrade ${upgrade.name} on ${weapon.name}.`);
+      } else {
+        const upgrade = normalizeUpgrade(preset);
+        applyCapacityUpgrade(state.ship, upgrade, 1);
+        state.ship.upgrades.push(upgrade);
+        adjustReserveForUpgrade(state.ship, upgrade, 1);
+        capWeaponAmmo(state.ship);
+        log(room, `DM installed saved ship upgrade ${upgrade.name}.`);
+      }
       break;
     }
     case 'dmAddEnemy': {
@@ -681,7 +780,9 @@ function handleAction(room, session, type, payload = {}) {
     }
     case 'dmNewState': {
       requireDm(session);
+      const upgradeLibrary = state.upgradeLibrary.map(preset => normalizeUpgradePreset(preset, preset));
       room.state = defaultState(payload.shipName || state.ship.name);
+      room.state.upgradeLibrary = upgradeLibrary;
       log(room, 'DM started a new encounter.');
       break;
     }
@@ -755,7 +856,7 @@ function createServer() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
-       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.6.1' });
+       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.7.0' });
 
       if (pathname === '/api/rooms' && req.method === 'POST') {
         const input = await body(req);

@@ -1,38 +1,57 @@
-# Spelljammer Multiplayer Console — Full Build with Per-Weapon Upgrades
+# Spelljammer Multiplayer Console — Upgrade Library Build
 
-This build is based on the complete magazine-and-reserve version, not the reduced replacement. It keeps the full multiplayer UI and feature set while adding independent **To Hit** and **Damage** upgrades to every player weapon.
+Version 6.7.0 keeps the complete multiplayer console, finite ammunition reserves, and ship-wide upgrades while adding **removable named upgrades for each weapon** and a reusable **Upgrade Library**.
 
-## Individual weapon upgrades
+## Removable per-weapon upgrades
 
-- Every player weapon has its own **To Hit upgrade** and **+Damage upgrade**.
-- Individual bonuses stack with the existing ship-wide bonuses and Pilot modifiers.
-- The Gunner sees the full breakdown: Pilot + ship + weapon for To Hit, and ship + weapon for Damage.
-- The server adds the combined Damage bonus exactly once after the Gunner enters the rolled dice total.
-- Only the DM can edit weapon upgrades, in **DM Workshop → Player weapons → Weapon upgrades**.
-- Older saves automatically gain zero-value individual weapon upgrades without losing systems, enemies, ammunition, upgrades, templates, orders, or logs.
+In **DM Workshop → Player weapons**, every weapon now has its own list of named upgrades.
+
+- Select **Add weapon upgrade** to enter a name, To Hit bonus, and Damage bonus.
+- Add as many independent upgrades as needed to the same weapon.
+- The bonuses stack with one another, the Pilot modifier, and ship-wide upgrades.
+- Select **Delete upgrade** beside an installed entry to remove only that upgrade.
+- Select **Save to library** to retain an installed upgrade as a reusable preset.
+- Older version 6.6 saves with one aggregate weapon bonus migrate automatically to a removable entry named **Legacy weapon upgrade**.
+
+The Gunner continues to see the full bonus breakdown. The server adds the combined Damage bonus exactly once after the Gunner enters the rolled dice total.
+
+## Upgrade Library tab
+
+The DM now has an **Upgrade Library** tab with separate weapon and ship-wide presets.
+
+- Create a weapon preset directly or save one from an installed weapon upgrade.
+- Create a ship preset directly or save an installed ship-wide upgrade.
+- Install a weapon preset by choosing the destination weapon.
+- Install a ship preset with one confirmation.
+- Delete a preset without affecting copies already installed on a weapon or ship.
+- Presets survive **New ship**, are included in JSON saves and local autosaves, and are restored when a save is loaded.
+
+Only the DM receives the library data or can change upgrades and presets.
 
 ## Ammunition model
 
-- Every player weapon has a **loaded magazine**, a **maximum magazine capacity**, a **reserve**, and a **maximum reserve capacity**.
-- Firing spends one round from the loaded magazine only.
-- Reloading transfers only the ammunition needed to fill the magazine and subtracts exactly that amount from the reserve.
-- If the reserve contains less than a full reload, the reload is partial.
-- At zero reserve, reloading is blocked until the DM adds ammunition.
+- Every player weapon has a loaded magazine, maximum magazine capacity, reserve, and maximum reserve capacity.
+- Firing spends one loaded round.
+- Reloading moves only the rounds needed from reserve into the magazine.
+- Low reserves produce a partial reload; zero reserve blocks reloading.
 - The DM can edit each weapon's loaded ammunition, base magazine capacity, current reserve, and base reserve capacity.
-- Player-ship upgrades have separate **Magazine capacity / weapon** and **Reserve ammo / weapon** values.
-- Installing a reserve upgrade increases current and maximum reserve for every existing and future weapon; removing it reverses that amount and safely clamps the remaining reserve.
-- Older save files without reserve fields are migrated with a reserve capacity equal to three base magazines per weapon.
+- Ship-wide upgrades can independently increase magazine capacity and reserve ammunition for every weapon.
+- Removing a ship-wide capacity upgrade safely reverses and clamps its effects.
 
-## Networking retained
+## Networking and gameplay retained
 
-- Room creation and all commands use normal **HTTPS requests**.
-- Live updates use **Server-Sent Events (SSE)** with automatic reconnection.
-- The lobby immediately shows **Contacting the server**, success, timeout, or the exact server error.
-- Create and Join buttons lock while a request is running, preventing duplicate rooms.
-- The app uses relative `/api/...` addresses, so the same build works on localhost and Render.
-- The service worker uses network-first loading and a new cache name to prevent an old client from being reused.
-
-No WebSocket handshake is required to create a room.
+- HTTPS room creation and commands
+- Server-Sent Events live synchronization with automatic reconnection
+- Captain orders and order status
+- Pilot heading, speed, maneuver, firing side, Helm restrictions, and attack modifiers
+- Gunner target selection, directional mounts, finite ammunition, and Weapon Controls dice reduction
+- Random player and enemy subsystem damage
+- Engineer repairs and repair supplies
+- DM-editable player/enemy systems, shields, weapons, resources, and upgrades
+- Lookout disclosure controls
+- Enemy ship templates in **Created Ships**
+- JSON save/load, New Ship, and DM local autosave
+- Role changes, live presence, encounter log, responsive phone layouts, Docker, and Render support
 
 ## Run locally
 
@@ -48,33 +67,15 @@ Open:
 http://localhost:3000
 ```
 
-Create a room as the DM, then send players the site address and five-character room code.
+Create a room as the DM and share the site address plus the five-character room code.
 
 ## Deploy on Render
 
-1. Replace the previous project files with this package.
-2. Commit and push to the GitHub repository connected to Render.
-3. Use **New → Blueprint** with the included `render.yaml`, or configure a Web Service manually.
-4. Build command: leave blank (or use `npm install`).
-5. Start command: `npm start`.
-6. Health check path: `/api/health`.
-7. Deploy the latest commit.
-
-After deployment, open the site in a normal browser tab once. If an older installed PWA is still open, close it completely and reload the deployment URL. The new service worker deletes old `spelljammer-*` caches when it activates.
-
-## Included gameplay
-
-- Captain-to-crew private orders with acknowledge/complete status
-- Pilot heading, speed, maneuver, firing side, Helm restrictions, and attack modifiers
-- Gunner target selection, directional mounts, loaded/maximum ammunition, finite reserves, partial reloads, Weapon Controls dice reduction, manual rolled damage, and per-weapon To Hit/Damage upgrades
-- Random subsystem damage for both player and enemy ships
-- Engineer system and hull repairs; one supply restores up to 10 HP
-- DM-editable player and enemy systems, exact HP, shields, weapons, upgrades, supplies, and damage
-- Player upgrades for hull, shields, To Hit, +Damage, magazine capacity, and reserve ammunition per weapon
-- Lookout disclosures for Hull, Shields, AC, Weapons, and individual enemy systems; HP intelligence is percentage-only
-- Enemy ship templates in Created Ships
-- JSON save/load, New Ship, and DM local autosave
-- Role changes, live presence, encounter log, and responsive phone layouts
+1. Replace the files in the existing repository with this package.
+2. Commit and push.
+3. Redeploy the Render service.
+4. Use `npm install` as the build command, `npm start` as the start command, and `/api/health` as the health check.
+5. Close any older installed PWA and reopen the deployment so cache version 6.7.0 activates.
 
 ## Test
 
@@ -82,8 +83,8 @@ After deployment, open the site in a normal browser tab once. If an older instal
 npm test
 ```
 
-The test suite covers HTTP room creation, room state retrieval, SSE synchronization, joining, role changes, authorization, random system damage, Gunner fire, full and partial reserve reloads, empty-reserve rejection, DM reserve edits, reserve upgrades, per-weapon upgrade stacking, automatic damage application, save migration, Weapon Controls damage scaling, and Helm speed limits.
+The suite covers room creation, SSE synchronization, authorization, combat, reserves and reloads, ship-wide upgrades, removable per-weapon upgrades, preset save/apply/delete behavior, migration, new-encounter persistence, save compatibility, damage scaling, and Helm limits.
 
 ## Persistence note
 
-Active rooms are held in server memory. A restart clears live rooms. Use **DM → Saves → Download save file** before ending a session, and load it into a newly created room after a restart.
+Active rooms remain in server memory, so a server restart clears them. Download a save from **DM → Saves** before ending a session. Upgrade Library presets are part of that save and will return when it is loaded into a new room.

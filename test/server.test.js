@@ -150,7 +150,7 @@ test('legacy saves gain finite reserves and new reserve fields survive save migr
   delete oldSave.ship.weapons[0].reserveAmmo;
   delete oldSave.ship.weapons[0].baseMaxReserveAmmo;
   const migrated = require('../server').migrateState(oldSave);
-  assert.equal(migrated.schemaVersion, 6);
+  assert.equal(migrated.schemaVersion, 7);
   assert.equal(migrated.ship.weapons[0].baseMaxReserveAmmo, migrated.ship.weapons[0].baseMaxAmmo * 3);
   assert.equal(migrated.ship.weapons[0].reserveAmmo, migrated.ship.weapons[0].baseMaxReserveAmmo);
   migrated.ship.upgrades.push({id:'reserve-upgrade',name:'Reserve Racks',hull:0,shields:0,toHit:0,damage:0,maxAmmo:0,reserveAmmo:4});
@@ -171,7 +171,10 @@ test('Gunner and DM interfaces expose magazine, reserve, reload, and reserve-upg
 test('individual weapon To Hit and Damage upgrades stack without changing other weapons', () => {
   const state = defaultState();
   state.ship.upgrades.push({id:'ship-upgrade',name:'Ship targeting',hull:0,shields:0,toHit:2,damage:3,maxAmmo:0,reserveAmmo:0});
-  state.ship.weapons[0].upgrade = { toHit: 4, damage: 5 };
+  state.ship.weapons[0].upgrades = [
+    { id:'scope', name:'Arcane scope', toHit:3, damage:0 },
+    { id:'payload', name:'Starburst payload', toHit:1, damage:5 }
+  ];
   const first = effectiveWeapon(state.ship, state.ship.weapons[0], state.pilot);
   const second = effectiveWeapon(state.ship, state.ship.weapons[1], state.pilot);
   assert.deepEqual(first.bonusBreakdown, {
@@ -188,6 +191,7 @@ test('individual weapon To Hit and Damage upgrades stack without changing other 
   assert.equal(second.damageBonus, 3);
   assert.equal(second.upgrade.toHit, 0);
   assert.equal(second.upgrade.damage, 0);
+  assert.deepEqual(first.upgrades.map(upgrade => upgrade.name), ['Arcane scope', 'Starburst payload']);
 });
 
 test('firing applies ship-wide and selected-weapon damage bonuses once', async () => withServer(async base => {
@@ -196,8 +200,7 @@ test('firing applies ship-wide and selected-weapon damage bonuses once', async (
   await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'pilotUpdate',payload:{engagementSide:'Port'}})});
   let dmState = (await jsonFetch(`${base}/api/rooms/${created.code}/state`,{headers:{'x-session-id':created.sessionId}})).data;
   const weapon = dmState.fullState.ship.weapons.find(w => w.mount === 'Port');
-  weapon.upgrade = { toHit: 1, damage: 4 };
-  await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmUpsertWeapon',payload:{weapon}})});
+  await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmAddWeaponUpgrade',payload:{weaponId:weapon.id,upgrade:{name:'Focused payload',toHit:1,damage:4}}})});
   await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmAddUpgrade',payload:{upgrade:{name:'Ship damage',damage:3}}})});
   dmState = (await jsonFetch(`${base}/api/rooms/${created.code}/state`,{headers:{'x-session-id':created.sessionId}})).data;
   const enemyId = dmState.enemies[0].id;
@@ -208,24 +211,90 @@ test('firing applies ship-wide and selected-weapon damage bonuses once', async (
   assert.match(fired.data.state.log.at(-1).text, /10 rolled \+7 bonus = 17/);
 }));
 
-test('older saves migrate every weapon to zero individual upgrades', () => {
+test('older saves migrate legacy aggregate weapon bonuses into removable entries', () => {
   const old = defaultState('Legacy Upgrade Ship');
-  delete old.ship.weapons[0].upgrade;
+  old.schemaVersion = 6;
+  delete old.ship.weapons[0].upgrades;
+  old.ship.weapons[0].upgrade = { toHit: 0, damage: 0 };
+  delete old.ship.weapons[1].upgrades;
   old.ship.weapons[1].upgrade = { toHit: 2, damage: 6 };
   const migrated = require('../server').migrateState(JSON.parse(JSON.stringify(old)));
-  assert.deepEqual(migrated.ship.weapons[0].upgrade, { toHit: 0, damage: 0 });
-  assert.deepEqual(migrated.ship.weapons[1].upgrade, { toHit: 2, damage: 6 });
+  assert.deepEqual(migrated.ship.weapons[0].upgrades, []);
+  assert.equal(migrated.ship.weapons[1].upgrades.length, 1);
+  assert.equal(migrated.ship.weapons[1].upgrades[0].name, 'Legacy weapon upgrade');
+  assert.equal(effectiveWeapon(migrated.ship, migrated.ship.weapons[1], migrated.pilot).upgrade.toHit, 2);
+  assert.equal(effectiveWeapon(migrated.ship, migrated.ship.weapons[1], migrated.pilot).upgrade.damage, 6);
 });
 
-test('full DM interface exposes per-weapon upgrades without removing ammunition controls', () => {
+test('full DM interface exposes removable per-weapon upgrades and the upgrade library without removing ammunition controls', () => {
   const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
-  assert.match(app, /This weapon: To Hit upgrade/);
-  assert.match(app, /This weapon: \+Damage upgrade/);
-  assert.match(app, /Weapon upgrades/);
-  assert.match(app, /edit-weapon-upgrades/);
+  assert.match(app, /Upgrade Library/);
+  assert.match(app, /Add weapon upgrade/);
+  assert.match(app, /Delete upgrade/);
+  assert.match(app, /Save to library/);
+  assert.match(app, /dmRemoveWeaponUpgrade/);
+  assert.match(app, /dmApplyUpgradePreset/);
   assert.match(app, /Base magazine capacity/);
   assert.match(app, /Base reserve capacity/);
 });
+
+test('DM can add multiple named upgrades to one weapon and delete either upgrade independently', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
+  const weaponId = created.state.ship.weapons[0].id;
+  let result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmAddWeaponUpgrade',payload:{weaponId,upgrade:{name:'Runic sights',toHit:2,damage:0}}})});
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmAddWeaponUpgrade',payload:{weaponId,upgrade:{name:'Heavy bolts',toHit:-1,damage:5}}})});
+  let weapon = result.data.state.ship.weapons.find(item => item.id === weaponId);
+  assert.deepEqual(weapon.upgrades.map(item => item.name), ['Runic sights', 'Heavy bolts']);
+  assert.equal(weapon.upgrade.toHit, 1);
+  assert.equal(weapon.upgrade.damage, 5);
+  const sightsId = weapon.upgrades.find(item => item.name === 'Runic sights').id;
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmRemoveWeaponUpgrade',payload:{weaponId,upgradeId:sightsId}})});
+  weapon = result.data.state.ship.weapons.find(item => item.id === weaponId);
+  assert.deepEqual(weapon.upgrades.map(item => item.name), ['Heavy bolts']);
+  assert.equal(weapon.upgrade.toHit, -1);
+  assert.equal(weapon.upgrade.damage, 5);
+  assert.match(result.data.state.log.at(-1).text, /removed Runic sights from Port Ballista/);
+}));
+
+test('upgrade library saves, reapplies, deletes, migrates, and survives a new encounter', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({shipName:'Library Test'})})).data;
+  const weaponId = created.state.ship.weapons[0].id;
+  let result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmSaveUpgradePreset',payload:{preset:{kind:'weapon',name:'Repeating sights',toHit:3,damage:2}}})});
+  const weaponPreset = result.data.state.upgradeLibrary[0];
+  assert.equal(weaponPreset.kind, 'weapon');
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmApplyUpgradePreset',payload:{presetId:weaponPreset.id,weaponId}})});
+  assert.equal(result.data.state.ship.weapons[0].upgrades[0].name, 'Repeating sights');
+  assert.notEqual(result.data.state.ship.weapons[0].upgrades[0].id, weaponPreset.id);
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmDeleteUpgradePreset',payload:{presetId:weaponPreset.id}})});
+  assert.equal(result.data.state.upgradeLibrary.length, 0);
+  assert.equal(result.data.state.ship.weapons[0].upgrades.length, 1, 'deleting a preset does not uninstall applied copies');
+
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmSaveUpgradePreset',payload:{preset:{kind:'ship',name:'Deep magazines',maxAmmo:1,reserveAmmo:5}}})});
+  const shipPreset = result.data.state.upgradeLibrary[0];
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmApplyUpgradePreset',payload:{presetId:shipPreset.id}})});
+  assert.deepEqual(result.data.state.ship.weapons.map(item => item.maxAmmo), [5, 5]);
+  assert.deepEqual(result.data.state.ship.weapons.map(item => item.maxReserveAmmo), [17, 17]);
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmNewState',payload:{shipName:'Next Ship'}})});
+  assert.equal(result.data.state.ship.name, 'Next Ship');
+  assert.equal(result.data.state.upgradeLibrary.length, 1);
+  assert.equal(result.data.state.upgradeLibrary[0].name, 'Deep magazines');
+
+  const migrated = require('../server').migrateState(result.data.state.fullState);
+  assert.equal(migrated.upgradeLibrary[0].kind, 'ship');
+  assert.equal(migrated.upgradeLibrary[0].reserveAmmo, 5);
+}));
+
+test('upgrade library and weapon upgrade mutations require DM access', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
+  const joined = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Crew',role:'gunner'})})).data;
+  assert.deepEqual(joined.state.upgradeLibrary, []);
+  const save = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':joined.sessionId},body:JSON.stringify({type:'dmSaveUpgradePreset',payload:{preset:{kind:'weapon',name:'Forbidden',toHit:99}}})});
+  assert.equal(save.response.status, 400);
+  assert.match(save.data.error, /DM access required/);
+  const add = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':joined.sessionId},body:JSON.stringify({type:'dmAddWeaponUpgrade',payload:{weaponId:created.state.ship.weapons[0].id,upgrade:{name:'Forbidden'}}})});
+  assert.equal(add.response.status, 400);
+  assert.match(add.data.error, /DM access required/);
+}));
 
 test('weapon dice degrade by one per complete 25% Weapon Controls loss', () => {
   const state = defaultState();

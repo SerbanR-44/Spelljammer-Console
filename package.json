@@ -1,8 +1,8 @@
 {
-  "name": "spelljammer-multiplayer-console-full-weapon-upgrades",
-  "version": "6.6.1",
+  "name": "spelljammer-multiplayer-console-upgrade-library",
+  "version": "6.7.0",
   "private": true,
-  "description": "Full multiplayer Spelljammer console with ammunition reserves and independent per-weapon upgrades",
+  "description": "Full multiplayer Spelljammer console with removable per-weapon upgrades and a reusable upgrade library",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
