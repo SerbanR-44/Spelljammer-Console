@@ -1,81 +1,72 @@
-# Spelljammer Multiplayer Console — V6 Custom Systems Combat Intel
+# Spelljammer Multiplayer Console — Combat Intel + Random System Damage
 
-A dependency-free Node.js multiplayer console for a DM and remote players.
+A mobile-first, synchronized ship console for a Spelljammer table. It runs on **Node.js 20+ with no third-party dependencies**. The DM creates a room; players join from phones as Captain, Pilot, Gunner, Engineer, or Lookout.
 
-## Combat intelligence update
+## This build adds
 
-- The DM can reveal enemy **Hull, Shields, AC, Weapons, and Systems independently** to the Lookout.
-- Revealed enemy Hull, Shields, and Systems are percentage-only. Exact current and maximum HP remain server-filtered and DM-only.
-- Undisclosed intelligence displays as **CLASSIFIED**.
-- Player-ship upgrades now have separate **To Hit**, **+Damage**, **Hull**, and **Shield** bonuses.
-- To Hit upgrade bonuses combine with Pilot speed and maneuver modifiers. Damage bonuses apply to every player weapon after Weapon Controls has reduced its damage dice.
-- Pilot headings use **N, NE, E, SE, S, SW, W, NW**. Numeric headings in older imported saves are converted automatically.
+### Selective enemy-system intelligence
 
-## Combat update
+- Every enemy has independent ship systems.
+- The DM can reveal **each individual enemy system** to the Lookout.
+- A revealed system appears as an integrity **percentage**; unrevealed systems show `CLASSIFIED`.
+- Hull, Shields, AC, and Weapons remain separate disclosure controls.
+- Exact enemy HP is removed by the server before Lookout data is sent.
 
-- The Pilot selects a **maneuver** and a **speed** from server-validated drop-down lists.
-- Speed attack modifiers are `+3` at speed 0, `+2` at 1, `+1` at 2, `+0` at 3, and `-1` at 4. The same progression continues to the new maximum speed 8 (`-5`).
-- Maneuver attack modifiers are Hold Course `+2`, Standard Turn `+1`, Hard Turn `-1`, Evasive Action `-2`, and Ram `+0`.
-- Speed and maneuver modifiers are added together and shown on every player-ship weapon and on the Gunner station.
-- Maximum speed is 8 at full Helm integrity and decreases by 2 for each complete 25% of Helm integrity lost: 8 / 6 / 4 / 2 / 0.
-- The alert is automatic: **Green** normally, **Yellow** when shields are depleted, and **Red** when total hull reaches 50% or less. Red has priority over Yellow.
-- Enemy ships now use health-based systems too. Their total hull is the exact sum of their system HP.
-- The DM can edit, add, remove, and select the incoming-damage target for every enemy system. Player weapon damage is absorbed by enemy shields first, then applied to the selected enemy system.
-- Enemy-system exact HP remains server-filtered from player views; the prior condition-estimate and Lookout disclosure rules are preserved.
+### Player-ship upgrade combat bonuses
 
-## New subsystem-hull model
+Every player-ship upgrade has separate fields for:
 
-- The DM chooses which system receives each incoming hit.
-- Shields absorb damage first unless the DM selects **Bypass shields**.
-- Remaining damage lowers only the selected system's HP.
-- Each system has DM-editable current and maximum HP.
-- **Total hull is always calculated as the sum of all system HP.** There is no separate hull value that can drift out of sync.
-- Exact system HP/current maximum values are filtered by the server and sent only to the DM.
-- Players receive only each system's percentage and condition.
-- The DM can add, rename, remove, or directly adjust systems at any time.
-- Engineers can repair a system by 10 HP for one repair supply.
+- Hull bonus
+- Shield bonus
+- **To Hit bonus**
+- **+Damage bonus**
 
-The default systems total 240 hull:
+To Hit bonuses combine with Pilot speed and maneuver modifiers. +Damage is added to every player weapon after Weapon Controls dice reductions.
 
-| System | HP |
-|---|---:|
-| Helm | 40 |
-| Astral Sails | 40 |
-| Weapon Controls | 50 |
-| Life Support | 35 |
-| Hull Plating | 75 |
+### Random system damage
 
-## Preserved V6 Custom features
+The Gunner firing sequence is:
 
-- Live multiplayer rooms and phone-friendly synchronized consoles
-- DM PIN and server-side action permissions
-- Private Captain-to-crew orders
-- Pilot heading, maneuver, speed, and engagement-side controls
-- Helm turn and maximum-speed penalties
-- Front, Port, and Starboard weapon mounts
-- Gunner target selection, manual rolled-damage entry, ammunition, and reloads
-- One weapon die lost per complete 25% of Weapon Controls integrity lost; flat modifiers remain
-- Engineer repairs: one supply restores up to 10 HP
-- Enemy condition estimates for ordinary roles
-- Separate Lookout disclosure switches for Hull, Shields, AC, Weapons, and Systems
-- Reusable Created Ships library
-- Player and enemy management, weapons, upgrades, save/load, New Ship, and browser autosave
-- Render Blueprint, Dockerfile, and installable web-app shell
+1. Select enemy ship.
+2. Select an eligible player weapon.
+3. Enter actual rolled damage.
+4. Fire at the ship.
 
-## Start locally
+The Gunner no longer selects an enemy system. The server randomly chooses one of the target ship's operational systems. Enemy shields absorb damage first; overflow affects the randomly selected system. The combat log records the enemy, weapon, randomly hit system, and shield/system damage split.
 
-Requires Node.js 20 or newer. No dependency installation is required.
+Incoming damage to the player ship works the same way: the DM enters damage and may choose whether it bypasses shields, but the affected player system is selected randomly by the server.
+
+## Preserved gameplay
+
+- Live room synchronization over Server-Sent Events
+- Captain-to-crew private orders and status updates
+- Pilot cardinal headings, speed drop-down, maneuvers, and directional firing arcs
+- Speed and maneuver To Hit modifiers
+- Helm-based speed limits
+- Weapon Controls dice reduction per 25% integrity lost
+- Engineer system and hull repairs (1 supply restores 10 HP)
+- Player and enemy systems, directional weapons, and upgrades
+- Gunner ammunition and reload controls
+- Condition-only enemy board for ordinary players
+- Created Ships template library
+- DM save/load/new ship controls
+- Automatic Green/Yellow/Red alert level
+- Player role switching
+- PWA shell, Dockerfile, and Render blueprint
+
+## Run locally
 
 ```bash
 npm start
 ```
 
-Open `http://localhost:3000`.
+Open:
 
-1. The DM creates a room and chooses a four-digit PIN.
-2. Share the site address and five-character room code.
-3. Players join and may change their roles from the header.
-4. The DM uses **DM Systems** to select the damage target and apply damage.
+```text
+http://localhost:3000
+```
+
+The DM creates a room and shares the five-character room code. Players on the same network use the host laptop's LAN address, for example `http://192.168.1.20:3000`. For remote players, deploy the project to a Node-compatible host such as Render.
 
 ## Test
 
@@ -83,23 +74,8 @@ Open `http://localhost:3000`.
 npm test
 ```
 
-Tests cover aggregate player and enemy hull calculations, directed damage, shield bypass, system editing, privacy redaction, repairs, weapon scaling, speed/maneuver/upgrade attack modifiers, upgrade damage bonuses, Helm speed limits, automatic alerts, percentage-based Lookout disclosures, cardinal-heading migration, old-save migration, and live API authorization.
+The tests cover selective Lookout disclosures, privacy filtering, player upgrade combat bonuses, random enemy and player system damage, shield overflow, Weapon Controls scaling, Helm speed limits, hull derivation, and live HTTP startup.
 
-## Hosting
+## Important persistence note
 
-### Render
-
-Push this folder to a Git repository and create a Render Blueprint from `render.yaml`.
-
-> Free hosts may restart the Node process. Use **DM / Saves → Save Ship** before ending a session and load that JSON next time.
-
-### Docker
-
-```bash
-docker build -t spelljammer-console .
-docker run --rm -p 3000:3000 spelljammer-console
-```
-
-## Save compatibility
-
-When a save with the older single `ship.hull` value is loaded, the server migrates it into the five default systems while preserving the prior overall hull percentage. Older enemy ships with a single hull value are likewise migrated into enemy systems. Numeric headings are converted to the nearest cardinal/intercardinal heading. New saves use schema version 11.
+Rooms are held in server memory, so a server restart clears active rooms. Use the DM **Saves** tab to download a JSON campaign save before shutting down, then load it into a newly created room next session.
