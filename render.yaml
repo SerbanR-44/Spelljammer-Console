@@ -1,8 +1,11 @@
 services:
   - type: web
-    name: spelljammer-console
+    name: spelljammer-multiplayer-console
     runtime: node
     plan: free
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
