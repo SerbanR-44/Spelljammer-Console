@@ -1,6 +1,20 @@
-# Spelljammer Multiplayer Console — Upgrade Library Build
+# Spelljammer Multiplayer Console — Full AC Build
 
-Version 6.7.0 keeps the complete multiplayer console, finite ammunition reserves, and ship-wide upgrades while adding **removable named upgrades for each weapon** and a reusable **Upgrade Library**.
+Version 6.8.0 is built directly on the complete 6.7.0 Upgrade Library codebase. It retains every multiplayer, combat, ammunition, repair, enemy-intelligence, save, and upgrade feature while adding a server-authoritative player-ship Armor Class system.
+
+## Player-ship Armor Class
+
+```text
+Total AC = Hull Structure base AC + installed ship-upgrade AC + Evasive Action bonus
+```
+
+- The base AC belongs only to the player ship's **Hull Structure** system. The DM edits it in **DM Workshop → Hull Structure & AC**.
+- **Evasive Action** at speed 1–4 adds **+1 AC**.
+- **Evasive Action** at speed 5–8 adds **+2 AC**.
+- Speed 0, any other maneuver, or a destroyed Helm adds no Evasion bonus.
+- Ship-wide upgrades and reusable ship presets include an independent **Armor Class bonus**.
+- The synchronized total and its base/upgrade/Evasion breakdown appear in the ship summary and relevant station views.
+- Older saves receive a default Hull Structure base AC of 15 and zero AC on existing upgrades and presets.
 
 ## Removable per-weapon upgrades
 
@@ -75,7 +89,7 @@ Create a room as the DM and share the site address plus the five-character room 
 2. Commit and push.
 3. Redeploy the Render service.
 4. Use `npm install` as the build command, `npm start` as the start command, and `/api/health` as the health check.
-5. Close any older installed PWA and reopen the deployment so cache version 6.7.0 activates.
+5. Close any older installed PWA and reopen the deployment so cache version 6.8.0 activates.
 
 ## Test
 
@@ -83,7 +97,7 @@ Create a room as the DM and share the site address plus the five-character room 
 npm test
 ```
 
-The suite covers room creation, SSE synchronization, authorization, combat, reserves and reloads, ship-wide upgrades, removable per-weapon upgrades, preset save/apply/delete behavior, migration, new-encounter persistence, save compatibility, damage scaling, and Helm limits.
+The suite covers room creation, SSE synchronization, authorization, combat, reserves and reloads, ship-wide upgrades, removable per-weapon upgrades, preset save/apply/delete behavior, migration, new-encounter persistence, save compatibility, damage scaling, Helm limits, Hull Structure AC, Evasion speed tiers, and AC-upgrade persistence.
 
 ## Persistence note
 

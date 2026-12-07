@@ -46,13 +46,13 @@ function defaultSystems() {
     { id: id('sys'), name: 'Astral Sails', current: 60, max: 60 },
     { id: id('sys'), name: 'Weapon Controls', current: 70, max: 70 },
     { id: id('sys'), name: 'Life Support', current: 50, max: 50 },
-    { id: id('sys'), name: 'Hull Structure', current: 60, max: 60 }
+    { id: id('sys'), name: 'Hull Structure', current: 60, max: 60, baseAc: 15 }
   ];
 }
 
 function defaultState(shipName = 'The Astral Wren') {
   return {
-    schemaVersion: 7,
+    schemaVersion: 8,
     ship: {
       name: text(shipName, 60) || 'The Astral Wren',
       shields: { current: 100, max: 100 },
@@ -122,12 +122,24 @@ function maxSpeed(ship) {
 
 function upgradeSums(ship) {
   return ship.upgrades.reduce((sum, u) => {
+    sum.ac += Number(u.ac || 0);
     sum.toHit += Number(u.toHit || 0);
     sum.damage += Number(u.damage || 0);
     sum.maxAmmo += Number(u.maxAmmo || 0);
     sum.reserveAmmo += Number(u.reserveAmmo || 0);
     return sum;
-  }, { toHit: 0, damage: 0, maxAmmo: 0, reserveAmmo: 0 });
+  }, { ac: 0, toHit: 0, damage: 0, maxAmmo: 0, reserveAmmo: 0 });
+}
+
+function playerShipAc(ship, pilot) {
+  const hullStructure = findSystem(ship, 'hull structure');
+  const helm = findSystem(ship, 'helm');
+  const base = hullStructure ? clamp(Math.floor(Number(hullStructure.baseAc ?? 15)), 0, 99) : 0;
+  const upgrades = upgradeSums(ship).ac;
+  const speed = Number(pilot?.speed || 0);
+  const canEvade = pilot?.maneuver === 'Evasive Action' && Boolean(helm && Number(helm.current) > 0);
+  const evasion = canEvade && speed >= 1 && speed <= 4 ? 1 : canEvade && speed >= 5 && speed <= 8 ? 2 : 0;
+  return { base, upgrades, evasion, total: Math.max(0, base + upgrades + evasion) };
 }
 
 function weaponUpgradeSums(weapon) {
@@ -227,6 +239,7 @@ function stateFor(room, session) {
       hullPercent: percentage(hull.current, hull.max),
       shieldPercent: percentage(state.ship.shields.current, state.ship.shields.max),
       repairSupplies: state.ship.repairSupplies,
+      ac: playerShipAc(state.ship, state.pilot),
       systems: state.ship.systems.map(s => systemView(s, isDm)),
       weapons: state.ship.weapons.map(w => effectiveWeapon(state.ship, w, state.pilot)),
       upgrades: state.ship.upgrades
@@ -284,12 +297,16 @@ function requireDm(session) {
 
 function normalizeSystem(raw, existing) {
   const max = Math.max(1, Math.floor(Number(raw.max ?? existing?.max ?? 10)));
-  return {
+  const normalized = {
     id: existing?.id || id('sys'),
     name: text(raw.name ?? existing?.name ?? 'System', 60) || 'System',
     current: clamp(Math.floor(Number(raw.current ?? existing?.current ?? max)), 0, max),
     max
   };
+  if (normalized.name.toLowerCase().includes('hull structure') || raw.baseAc !== undefined || existing?.baseAc !== undefined) {
+    normalized.baseAc = clamp(Math.floor(Number(raw.baseAc ?? existing?.baseAc ?? 15)), 0, 99);
+  }
+  return normalized;
 }
 
 function normalizeWeapon(raw, existing) {
@@ -332,6 +349,7 @@ function normalizeUpgrade(raw, existing) {
     name: text(raw.name ?? existing?.name ?? 'Upgrade', 60) || 'Upgrade',
     hull: Math.floor(Number(raw.hull ?? existing?.hull ?? 0) || 0),
     shields: Math.floor(Number(raw.shields ?? existing?.shields ?? 0) || 0),
+    ac: Math.floor(Number(raw.ac ?? existing?.ac ?? 0) || 0),
     toHit: Math.floor(Number(raw.toHit ?? existing?.toHit ?? 0) || 0),
     damage: Math.floor(Number(raw.damage ?? existing?.damage ?? 0) || 0),
     maxAmmo: Math.floor(Number(raw.maxAmmo ?? existing?.maxAmmo ?? 0) || 0),
@@ -347,6 +365,7 @@ function normalizeUpgradePreset(raw, existing) {
     name: text(raw.name ?? existing?.name ?? (kind === 'ship' ? 'Ship upgrade' : 'Weapon upgrade'), 60) || 'Upgrade preset',
     hull: Math.floor(Number(raw.hull ?? existing?.hull ?? 0) || 0),
     shields: Math.floor(Number(raw.shields ?? existing?.shields ?? 0) || 0),
+    ac: Math.floor(Number(raw.ac ?? existing?.ac ?? 0) || 0),
     toHit: Math.floor(Number(raw.toHit ?? existing?.toHit ?? 0) || 0),
     damage: Math.floor(Number(raw.damage ?? existing?.damage ?? 0) || 0),
     maxAmmo: Math.floor(Number(raw.maxAmmo ?? existing?.maxAmmo ?? 0) || 0),
@@ -355,6 +374,7 @@ function normalizeUpgradePreset(raw, existing) {
   if (kind === 'weapon') {
     preset.hull = 0;
     preset.shields = 0;
+    preset.ac = 0;
     preset.maxAmmo = 0;
     preset.reserveAmmo = 0;
   }
@@ -560,6 +580,14 @@ function handleAction(room, session, type, payload = {}) {
         state.ship.shields.max = Math.max(0, Math.floor(Number(payload.max) || 0));
         state.ship.shields.current = clamp(Math.floor(Number(payload.current) || 0), 0, state.ship.shields.max);
       }
+      break;
+    }
+    case 'dmSetHullBaseAc': {
+      requireDm(session);
+      const hullStructure = findSystem(state.ship, 'hull structure');
+      if (!hullStructure) throw new Error('Hull Structure system not found. Add it before setting player-ship AC.');
+      hullStructure.baseAc = clamp(Math.floor(Number(payload.baseAc)), 0, 99);
+      log(room, `DM set Hull Structure base AC to ${hullStructure.baseAc}.`);
       break;
     }
     case 'dmUpsertSystem': {
@@ -856,7 +884,7 @@ function createServer() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
-       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.7.0' });
+       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.8.0' });
 
       if (pathname === '/api/rooms' && req.method === 'POST') {
         const input = await body(req);
@@ -949,4 +977,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createServer, rooms, defaultState, effectiveWeapon, maxSpeed, applyDamage, migrateState };
+module.exports = { createServer, rooms, defaultState, effectiveWeapon, maxSpeed, playerShipAc, applyDamage, migrateState };

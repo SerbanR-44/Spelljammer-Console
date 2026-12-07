@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createServer, rooms, defaultState, effectiveWeapon, maxSpeed } = require('../server');
+const { createServer, rooms, defaultState, effectiveWeapon, maxSpeed, playerShipAc, migrateState } = require('../server');
 
 async function withServer(fn) {
   rooms.clear();
@@ -25,6 +25,7 @@ test('health endpoint reports HTTP plus SSE transport', async () => withServer(a
   assert.equal(response.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.transport, 'http+sse');
+  assert.equal(data.version, '6.8.0');
 }));
 
 test('Create command room returns immediately with a usable room and DM session', async () => withServer(async base => {
@@ -150,7 +151,7 @@ test('legacy saves gain finite reserves and new reserve fields survive save migr
   delete oldSave.ship.weapons[0].reserveAmmo;
   delete oldSave.ship.weapons[0].baseMaxReserveAmmo;
   const migrated = require('../server').migrateState(oldSave);
-  assert.equal(migrated.schemaVersion, 7);
+  assert.equal(migrated.schemaVersion, 8);
   assert.equal(migrated.ship.weapons[0].baseMaxReserveAmmo, migrated.ship.weapons[0].baseMaxAmmo * 3);
   assert.equal(migrated.ship.weapons[0].reserveAmmo, migrated.ship.weapons[0].baseMaxReserveAmmo);
   migrated.ship.upgrades.push({id:'reserve-upgrade',name:'Reserve Racks',hull:0,shields:0,toHit:0,damage:0,maxAmmo:0,reserveAmmo:4});
@@ -325,3 +326,101 @@ test('DM save export is rejected for regular players', async () => withServer(as
   assert.equal(result.response.status, 400);
   assert.match(result.data.error, /DM access/);
 }));
+
+test('player-ship AC starts from Hull Structure only', () => {
+  const state = defaultState();
+  const hull = state.ship.systems.find(system => system.name === 'Hull Structure');
+  assert.equal(hull.baseAc, 15);
+  assert.deepEqual(playerShipAc(state.ship, state.pilot), { base: 15, upgrades: 0, evasion: 0, total: 15 });
+  state.ship.systems.find(system => system.name === 'Astral Sails').baseAc = 99;
+  assert.equal(playerShipAc(state.ship, state.pilot).total, 15, 'non-Hull systems cannot contribute base AC');
+});
+
+test('Evasive Action grants the correct AC bonus for both speed tiers', () => {
+  const state = defaultState();
+  state.pilot.maneuver = 'Evasive Action';
+  for (const speed of [1, 2, 3, 4]) {
+    state.pilot.speed = speed;
+    assert.equal(playerShipAc(state.ship, state.pilot).evasion, 1, `speed ${speed}`);
+  }
+  for (const speed of [5, 6, 7, 8]) {
+    state.pilot.speed = speed;
+    assert.equal(playerShipAc(state.ship, state.pilot).evasion, 2, `speed ${speed}`);
+  }
+});
+
+test('speed zero, other maneuvers, and a destroyed Helm provide no Evasion AC', () => {
+  const state = defaultState();
+  state.pilot.maneuver = 'Evasive Action';
+  state.pilot.speed = 0;
+  assert.equal(playerShipAc(state.ship, state.pilot).evasion, 0);
+  state.pilot.speed = 8;
+  state.pilot.maneuver = 'Hold Course';
+  assert.equal(playerShipAc(state.ship, state.pilot).evasion, 0);
+  state.pilot.maneuver = 'Evasive Action';
+  state.ship.systems.find(system => system.name === 'Helm').current = 0;
+  assert.equal(playerShipAc(state.ship, state.pilot).evasion, 0);
+});
+
+test('DM can set Hull Structure base AC and all roles receive the synchronized breakdown', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
+  let result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmSetHullBaseAc',payload:{baseAc:18}})});
+  assert.deepEqual(result.data.state.ship.ac, {base:18,upgrades:0,evasion:0,total:18});
+  const pilot = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Pilot',role:'pilot'})})).data;
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':pilot.sessionId},body:JSON.stringify({type:'pilotUpdate',payload:{maneuver:'Evasive Action',speed:5}})});
+  assert.deepEqual(result.data.state.ship.ac, {base:18,upgrades:0,evasion:2,total:20});
+}));
+
+test('ship-upgrade AC stacks, removes cleanly, and is independent of combat bonuses', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
+  let result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmAddUpgrade',payload:{upgrade:{name:'Adamant Plating',ac:3}}})});
+  assert.deepEqual(result.data.state.ship.ac, {base:15,upgrades:3,evasion:0,total:18});
+  assert.equal(result.data.state.ship.weapons[0].attackModifier, 5);
+  const upgradeId = result.data.state.ship.upgrades[0].id;
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmRemoveUpgrade',payload:{upgradeId}})});
+  assert.deepEqual(result.data.state.ship.ac, {base:15,upgrades:0,evasion:0,total:15});
+}));
+
+test('ship upgrade presets retain and apply their AC bonus', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
+  let result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmSaveUpgradePreset',payload:{preset:{kind:'ship',name:'Reinforced Hull',ac:2}}})});
+  const preset = result.data.state.upgradeLibrary[0];
+  assert.equal(preset.ac, 2);
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'dmApplyUpgradePreset',payload:{presetId:preset.id}})});
+  assert.equal(result.data.state.ship.ac.total, 17);
+  assert.equal(result.data.state.ship.upgrades[0].ac, 2);
+}));
+
+test('legacy saves migrate Hull Structure and upgrade AC defaults without data loss', () => {
+  const legacy = defaultState('Legacy AC Ship');
+  legacy.schemaVersion = 7;
+  delete legacy.ship.systems.find(system => system.name === 'Hull Structure').baseAc;
+  legacy.ship.upgrades.push({id:'old',name:'Old plating',hull:5,shields:4,toHit:1,damage:2,maxAmmo:1,reserveAmmo:3});
+  legacy.upgradeLibrary.push({id:'old-preset',kind:'ship',name:'Old preset',hull:1,shields:2,toHit:3,damage:4,maxAmmo:5,reserveAmmo:6});
+  const migrated = migrateState(JSON.parse(JSON.stringify(legacy)));
+  assert.equal(migrated.schemaVersion, 8);
+  assert.equal(migrated.ship.systems.find(system => system.name === 'Hull Structure').baseAc, 15);
+  assert.equal(migrated.ship.upgrades[0].ac, 0);
+  assert.equal(migrated.upgradeLibrary[0].ac, 0);
+  assert.equal(migrated.ship.upgrades[0].reserveAmmo, 3);
+});
+
+test('regular players cannot mutate Hull Structure base AC', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
+  const joined = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Crew',role:'captain'})})).data;
+  const result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':joined.sessionId},body:JSON.stringify({type:'dmSetHullBaseAc',payload:{baseAc:99}})});
+  assert.equal(result.response.status, 400);
+  assert.match(result.data.error, /DM access required/);
+}));
+
+test('full UI exposes AC summary, Evasion rules, Hull Structure editing, and upgrade AC fields', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const index = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const worker = fs.readFileSync(path.join(__dirname, '../public/sw.js'), 'utf8');
+  assert.match(app, /ARMOR CLASS/);
+  assert.match(app, /Hull Structure base AC/);
+  assert.match(app, /Evasive Action adds \+1 AC at speed 1–4 and \+2 AC at speed 5–8/);
+  assert.match(app, /Armor Class bonus/);
+  assert.match(index, /Spelljammer Console v6\.8\.0/);
+  assert.match(worker, /spelljammer-v680-full-ac-upgrade-library/);
+});

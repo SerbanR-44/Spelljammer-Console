@@ -1,4 +1,4 @@
-const CACHE = 'spelljammer-v670-upgrade-library';
+const CACHE = 'spelljammer-v680-full-ac-upgrade-library';
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil((async()=>{for(const key of await caches.keys())if(key!==CACHE)await caches.delete(key);await self.clients.claim();})()));
 self.addEventListener('fetch', event => {
