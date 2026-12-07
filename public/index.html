@@ -3,71 +3,64 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#08131f">
+  <meta name="theme-color" content="#07131f">
+  <meta name="description" content="A live multiplayer Spelljammer ship console for phones and tabletop play.">
   <title>Spelljammer Command Console</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/styles.css?v=680">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div class="stars" aria-hidden="true"></div>
-  <header class="site-header">
-    <div>
-      <p class="eyebrow">ASTRAL FLEET // LIVE LINK</p>
-      <h1>Spelljammer Command Console</h1>
-    </div>
-    <div id="network-pill" class="pill pending" aria-live="polite"><span></span><b>Checking server…</b></div>
-  </header>
-
   <main id="lobby" class="lobby shell">
     <section class="hero panel">
-      <div>
-        <p class="eyebrow">RELIABLE ROOM TRANSPORT</p>
-        <h2>Bring the whole crew onto one live ship.</h2>
-        <p>Room creation uses a normal HTTPS request, so it works behind Render, home routers, mobile networks, and proxies without waiting for a WebSocket handshake.</p>
-      </div>
-      <div class="signal-art" aria-hidden="true"><span></span><span></span><span></span><i>HTTP + LIVE SYNC</i></div>
+      <div class="sigil">✦</div>
+      <p class="eyebrow">VOIDFARER NETWORK · v6.9.0</p>
+      <h1>Spelljammer<br><span>Command Console</span></h1>
+      <p class="lede">Launch a synchronized ship room. Every crew station receives live orders, damage, repairs, contacts, and system-specific upgrades.</p>
+      <div id="netStatus" class="status-chip"><i></i> Ready</div>
     </section>
-
-    <div id="lobby-message" class="message hidden" role="alert"></div>
-
     <section class="lobby-grid">
-      <form id="create-form" class="panel form-card">
-        <p class="eyebrow">HOST / DUNGEON MASTER</p>
+      <form id="createForm" class="panel form-card">
+        <p class="eyebrow">Dungeon Master</p>
         <h2>Create command room</h2>
-        <label>Your name<input id="create-player-name" autocomplete="name" value="Dungeon Master" required maxlength="50"></label>
-        <label>Player ship<input id="create-ship-name" value="The Astral Wren" required maxlength="60"></label>
-        <label>DM PIN <span class="hint">4 digits</span><input id="create-dm-pin" inputmode="numeric" pattern="[0-9]{4}" value="1234" required maxlength="4"></label>
-        <button id="create-room" class="primary" type="submit">Create command room</button>
-        <p class="microcopy">The button always reports success or a visible error. It never waits silently.</p>
+        <label>Player ship name<input name="shipName" maxlength="60" value="Astral Wren" required></label>
+        <button class="primary" type="submit">Create command room <span>→</span></button>
+        <p class="hint">The DM receives Workshop and Upgrade Library controls.</p>
       </form>
-
-      <form id="join-form" class="panel form-card">
-        <p class="eyebrow">CREW LINK</p>
-        <h2>Join a command room</h2>
-        <label>Your name<input id="join-player-name" autocomplete="name" placeholder="Crew member" required maxlength="50"></label>
-        <label>Room code<input id="join-code" class="code-input" autocomplete="off" autocapitalize="characters" placeholder="A7K9Q" required maxlength="5"></label>
-        <label>Role<select id="join-role">
-          <option value="captain">Captain</option><option value="pilot">Pilot</option><option value="gunner">Gunner</option><option value="engineer">Engineer</option><option value="lookout">Lookout</option><option value="crew">Crew</option><option value="dm">DM (PIN required)</option>
-        </select></label>
-        <label id="join-pin-row" class="hidden">DM PIN<input id="join-dm-pin" inputmode="numeric" maxlength="4"></label>
-        <button id="join-room" type="submit">Join room</button>
+      <form id="joinForm" class="panel form-card">
+        <p class="eyebrow">Crew access</p>
+        <h2>Join active ship</h2>
+        <div class="two"><label>Room code<input name="code" maxlength="5" placeholder="K7M4Q" required></label><label>Your name<input name="name" maxlength="60" placeholder="Player" required></label></div>
+        <label>Starting station<select name="role"><option>Captain</option><option>Pilot</option><option>Gunner</option><option>Engineer</option><option>Lookout</option></select></label>
+        <button class="secondary" type="submit">Join crew <span>→</span></button>
       </form>
     </section>
+    <p id="lobbyError" class="error" role="alert"></p>
   </main>
 
-  <main id="console" class="console hidden">
-    <section class="command-bar">
-      <div><p class="eyebrow">COMMAND ROOM</p><h2 id="ship-title">—</h2></div>
-      <div class="room-code"><small>ROOM CODE</small><strong id="room-code">—</strong><button id="copy-code" class="ghost compact" type="button">Copy</button></div>
-      <div class="identity"><small id="my-role">—</small><strong id="my-name">—</strong><button id="leave-room" class="ghost compact" type="button">Leave</button></div>
+  <div id="console" class="console hidden">
+    <header class="topbar">
+      <div><p class="eyebrow">PLAYER VESSEL</p><h2 id="shipName">—</h2></div>
+      <div class="vitals" id="vitals"></div>
+      <div class="room-block"><span>ROOM</span><strong id="roomCode">—</strong><button id="copyCode" class="icon-btn" title="Copy room code">⧉</button></div>
+    </header>
+    <aside class="sidebar">
+      <div class="brand"><span>✦</span><b>VOIDFARER</b><small>COMMAND NET</small></div>
+      <nav id="nav" aria-label="Station navigation"></nav>
+      <div class="station-card"><span>ACTIVE STATION</span><strong id="activeRole">—</strong><select id="roleSwitch" title="Change station"></select><i id="liveDot">LIVE</i></div>
+    </aside>
+    <section class="workspace">
+      <div class="page-head"><div><p class="eyebrow" id="sectionEyebrow">SHIP STATUS</p><h1 id="sectionTitle">Command Deck</h1></div><div class="round" id="roundChip"></div></div>
+      <div id="flash" class="flash hidden" role="status"></div>
+      <div id="view"></div>
     </section>
-    <section id="ship-summary" class="summary-grid"></section>
-    <nav id="tabs" class="tabs" aria-label="Station tabs"></nav>
-    <div id="app-message" class="message hidden" role="status"></div>
-    <section id="tab-content" class="tab-content"></section>
-  </main>
+    <nav id="mobileNav" class="mobile-nav"></nav>
+  </div>
 
-  <footer>Spelljammer Console v6.8.0 · Hull Structure AC · finite weapon reserves · Upgrade Library</footer>
-  <script src="/app.js?v=680" defer></script>
+  <template id="modalTemplate">
+    <div class="modal-backdrop"><section class="modal panel"><button class="modal-x" data-close>×</button><div class="modal-body"></div></section></div>
+  </template>
+  <script src="/app.js" defer></script>
 </body>
 </html>

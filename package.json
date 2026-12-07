@@ -1,15 +1,13 @@
 {
   "name": "spelljammer-multiplayer-console",
-  "version": "6.8.0",
+  "version": "6.9.0",
   "private": true,
-  "description": "Full multiplayer Spelljammer console with Hull Structure AC, Evasive Action bonuses, removable weapon upgrades, and an upgrade library",
+  "description": "Mobile-first multiplayer Spelljammer command console with per-system upgrades",
   "main": "server.js",
+  "engines": { "node": ">=20" },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/*.test.js"
-  },
-  "engines": {
-    "node": ">=20"
+    "test": "node --test"
   },
   "license": "UNLICENSED"
 }
