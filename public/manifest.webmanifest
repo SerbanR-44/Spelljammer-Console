@@ -1,9 +1,10 @@
 {
-  "name": "Spelljammer Multiplayer Console",
+  "name": "Spelljammer Command Console",
   "short_name": "Spelljammer",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#07111f",
-  "theme_color": "#0f1f36",
+  "background_color": "#06101a",
+  "theme_color": "#08131f",
+  "description": "Live multiplayer ship console for a Spelljammer crew",
   "icons": []
 }

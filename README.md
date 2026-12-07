@@ -1,165 +1,151 @@
-# Spelljammer Multiplayer Console v6.10.1
+# Spelljammer Multiplayer Console — Enemy Presets and Hull + Shield AC
 
-A complete role-based ship console for a Spelljammer campaign. The DM creates a room; remote players join from phones or computers as Captain, Pilot, Engineer, Gunner, Lookout, or Crew. Every change is synchronized in real time.
+Version 6.10.2 keeps the complete restored multiplayer console and per-system player upgrades, restores the full Enemy Presets / Created Ships workflow, and calculates player-ship AC from independent Hull and Shield contributions.
 
-## What changed in v6.10.1
+## Enemy Presets / Created Ships
 
-### One-click enemy initiative
+The DM-only **Enemy Presets** tab supports a complete reusable ship library:
 
-The DM-only **Combat Tracker** now has a prominent **Roll all enemy initiatives** button. One press rolls a cryptographically generated d20 result for every enemy ship currently in the encounter. The roll:
+- Save any configured encounter enemy as a reusable preset.
+- Edit preset name, AC, range, threat, notes, and shields.
+- Add, edit, or remove preset systems and weapons.
+- Add independent copies to an encounter with fresh enemy, system, and weapon IDs.
+- Delete a preset without affecting copies already in an encounter.
+- Retain presets when starting a new encounter.
+- Include presets in downloaded campaign saves and DM local autosaves, and restore them when a campaign is loaded.
 
-- updates every enemy initiative in one synchronized operation;
-- leaves a manually entered player-ship initiative unchanged;
-- records a visible roll summary with each enemy name and result;
-- sorts tracker entries from highest to lowest initiative;
-- selects the highest enemy as active when there is no active combatant;
-- remains private to the DM.
+## System-specific upgrades
 
-The DM can still enter or override any initiative manually, add/remove the player ship, set the active combatant, advance turns and rounds, or reset the tracker.
+Every player-ship system owns an independent list of named, removable upgrades. A system preset can also be saved in the DM-only Upgrade Library and installed on any chosen system.
 
-### +To Hit on every weapon
+- **Maximum system HP** and **repair strength** work on any system.
+- **AC** contributes from Hull Structure upgrades and from upgrades on a system whose name contains `Ward` or `Shield`.
+- **Maximum speed** contributes only from the Helm.
+- **To Hit**, **Damage**, **magazine capacity**, and **reserve capacity** contribute from Weapon Controls to every player weapon.
+- **Shield capacity** contributes from a system whose name contains `Ward` or `Shield`, such as Arcane Wards.
+- Installed upgrades can be removed one at a time without affecting the system's other upgrades.
+- Removing a capacity upgrade clamps current HP, shields, speed, and ammunition safely.
+- Older saves automatically gain empty system-upgrade lists, and version 6.9-style bonus field names are migrated.
 
-Every player and enemy weapon now has its own editable **+To Hit** value.
-
-Player effective To Hit is calculated as:
+## Player-ship Armor Class
 
 ```text
-weapon base To Hit
-+ weapon-specific upgrade To Hit
-+ ship-wide upgrade To Hit
-+ Weapon Controls system-upgrade To Hit
-+ current Pilot speed/maneuver modifier
+Total AC = active Hull AC + active Shield AC + ship-upgrade AC + Evasive Action bonus
 ```
 
-Enemy weapon To Hit is stored independently per weapon and appears in Enemy editing, Enemy Presets, Lookout intelligence when Weapons is disclosed, and the DM Combat Tracker. Imported older saves receive a safe base value of 0.
+- Hull AC is its configured base plus AC upgrades installed on **Hull Structure**.
+- Shield AC is its configured base plus AC upgrades installed on a `Ward` or `Shield` system, such as **Arcane Wards**.
+- Hull contributes no AC while Hull Structure is at **0 HP**.
+- Shield contributes no AC while current Shields are at **0 HP**.
+- If both have HP remaining, both contributions are included.
+- **Evasive Action** at speed 1–4 adds **+1 AC**.
+- **Evasive Action** at speed 5–8 adds **+2 AC**.
+- Speed 0, any other maneuver, or a destroyed Helm adds no Evasion bonus.
+- Ship-wide AC upgrades remain independent and continue to stack with active Hull, active Shield, and Evasion contributions.
+- The synchronized total and its base/upgrade/Evasion breakdown appear in the ship summary and relevant station views.
+- Older saves receive a default Hull Structure base AC of 15 and Shield base AC of 0.
 
-### Quick-entry numeric inputs
+## Removable per-weapon upgrades
 
-Numeric fields throughout the interface are designed to be overwritten immediately:
+In **DM Workshop → Player weapons**, every weapon now has its own list of named upgrades.
 
-- focusing or tapping a numeric field selects its entire current value;
-- a default `0` or `1` can therefore be replaced by typing, without Backspace/Delete;
-- new numeric fields can start blank and use a descriptive placeholder;
-- blank required numeric fields receive their safe internal default on blur;
-- out-of-range values are clamped on blur;
-- Combat Tracker initiatives can intentionally remain blank;
-- server-side normalization still preserves valid defaults for saves and multiplayer actions.
+- Select **Add weapon upgrade** to enter a name, To Hit bonus, and Damage bonus.
+- Add as many independent upgrades as needed to the same weapon.
+- The bonuses stack with one another, the Pilot modifier, and ship-wide upgrades.
+- Select **Delete upgrade** beside an installed entry to remove only that upgrade.
+- Select **Save to library** to retain an installed upgrade as a reusable preset.
+- Older version 6.6 saves with one aggregate weapon bonus migrate automatically to a removable entry named **Legacy weapon upgrade**.
 
-This behavior is shared by DM ship controls, system HP and AC, weapon and ammunition values, upgrades, enemy ships and presets, hull/shields, damage fields, initiative, and other editable numeric values.
+The Gunner continues to see the full bonus breakdown. The server adds the combined Damage bonus exactly once after the Gunner enters the rolled dice total.
 
-## Preserved full-console features
+## Upgrade Library tab
 
-### Multiplayer and hosting
+The DM has an **Upgrade Library** tab with separate system, weapon, and ship-wide presets.
 
-- Real-time Server-Sent Events synchronization with authenticated actions.
-- DM room creation with short room code.
-- Remote role selection and role changes.
-- Local room JSON persistence between server restarts.
-- Installable PWA shell and cache-version updates.
-- Render Blueprint and Docker deployment configuration.
-- Health endpoint at `/api/health`.
+- Create a system preset directly or save one from an installed system upgrade.
+- Install a system preset by choosing the destination player-ship system.
+- Create a weapon preset directly or save one from an installed weapon upgrade.
+- Create a ship preset directly or save an installed ship-wide upgrade.
+- Install a weapon preset by choosing the destination weapon.
+- Install a ship preset with one confirmation.
+- Delete a preset without affecting copies already installed on a weapon or ship.
+- Presets survive **New ship**, are included in JSON saves and local autosaves, and are restored when a save is loaded.
 
-### Player ship
+Only the DM receives the library data or can change upgrades and presets.
 
-- Hull equals the sum of all player-ship system HP.
-- Each system has exact current/max HP for the DM and integrity percentage for players.
-- Systems are configurable and independently upgradeable.
-- Random system damage after shields are depleted.
-- Alert changes: Yellow at depleted shields and Red at 50% hull or lower.
-- Hull and shield AC contributions switch off independently at 0 HP.
-- Evasive Action adds +1 AC at speed 1–4 and +2 AC at speed 5–8.
-- Ship-wide, system-specific, and weapon-specific upgrades are removable.
-- Reusable Upgrade Library presets.
+## Ammunition model
 
-### Helm and weapons
+- Every player weapon has a loaded magazine, maximum magazine capacity, reserve, and maximum reserve capacity.
+- Firing spends one loaded round.
+- Reloading moves only the rounds needed from reserve into the magazine.
+- Low reserves produce a partial reload; zero reserve blocks reloading.
+- The DM can edit each weapon's loaded ammunition, base magazine capacity, current reserve, and base reserve capacity.
+- Ship-wide upgrades can independently increase magazine capacity and reserve ammunition for every weapon.
+- Removing a ship-wide capacity upgrade safely reverses and clamps its effects.
 
-- Cardinal headings: N, NE, E, SE, S, SW, W, NW.
-- Speed maximum falls by 2 for each 25% Helm integrity lost.
-- Speed and maneuver modify all player weapon attack bonuses.
-- Player weapons use directional mounts: Front, Port, Starboard, or Aft.
-- Weapon Controls loses one damage die per 25% integrity lost.
-- Flat damage bonuses remain after dice scaling.
-- Magazine and reserve ammunition are separate.
-- Reloading transfers rounds from reserve only and stops when reserve is empty.
-- Magazine/reserve capacities support upgrades.
+## Networking and gameplay retained
 
-### Crew stations
+- HTTPS room creation and commands
+- Server-Sent Events live synchronization with automatic reconnection
+- Captain orders and order status
+- Pilot heading, speed, maneuver, firing side, Helm restrictions, and attack modifiers
+- Gunner target selection, directional mounts, finite ammunition, and Weapon Controls dice reduction
+- Random player and enemy subsystem damage
+- Engineer repairs and repair supplies
+- DM-editable player/enemy systems, shields, weapons, resources, and upgrades
+- Per-system named upgrades and reusable system presets
+- Lookout disclosure controls
+- Fully editable reusable enemy presets in **Enemy Presets / Created Ships**
+- JSON save/load, New Ship, and DM local autosave
+- Role changes, live presence, encounter log, responsive phone layouts, Docker, and Render support
 
-- Captain: targeted or ship-wide orders.
-- Pilot: heading, speed, maneuver, attack modifier, and Evasion AC.
-- Engineer: visible system layout, system repair, and 1-supply/10-HP hull repair.
-- Gunner: effective dice, complete To Hit breakdown, target selection, damage entry, ammunition, and reload.
-- Lookout: server-filtered Hull, Shields, AC, Weapons, and per-system disclosures.
-- Crew: general status, systems, and orders.
+## Run locally
 
-### Enemies and presets
-
-- Encounter enemy ships with systems, shields, AC, weapons, range, threat, and notes.
-- Exact enemy values are DM-only.
-- Other roles receive condition estimates.
-- Lookout disclosure categories are independent.
-- Created Ships / Enemy Presets can be spawned as multiple independent copies.
-- Preset systems and weapons use compact horizontal lines instead of bulky columns.
-- Presets are included in campaign saves and server autosaves.
-
-### DM Combat Tracker
-
-- Automatically includes every encounter enemy.
-- Optional Add Player Ship button.
-- Exact hull, shields, AC, system HP/integrity, and weapons.
-- Per-weapon damage, mount, range, ammunition where relevant, and +To Hit.
-- Manual and one-click enemy initiative controls.
-- Active turn, Next Turn, automatic round advancement, and reset.
-- Combat data is private to the DM and included in saves.
-
-## Local start
-
-Requires Node.js 20 or newer.
+Requires Node.js 20 or newer. There are no package dependencies.
 
 ```bash
-npm install
 npm start
 ```
 
-Open `http://localhost:3000`. The DM creates a command room. Players open the same public URL and enter the room code.
+Open:
 
-## Render deployment
-
-1. Extract this package into a Git repository.
-2. Push it to GitHub.
-3. In Render, create a **Web Service** from the repository or use `render.yaml` as a Blueprint.
-4. Use:
-   - Build command: `npm install`
-   - Start command: `npm start`
-   - Health check: `/api/health`
-5. Redeploy and completely refresh or reopen the installed PWA so cache `v6.10.1` replaces older assets.
-
-On Render's free ephemeral filesystem, room JSON persistence is not guaranteed across redeploys. Download campaign saves regularly. For durable persistence, mount persistent storage or connect a database.
-
-## Docker
-
-```bash
-docker build -t spelljammer-console .
-docker run --rm -p 3000:3000 -v "$PWD/data:/app/data" spelljammer-console
+```text
+http://localhost:3000
 ```
 
-## Campaign saves
+Create a room as the DM and share the site address plus the five-character room code.
 
-The DM can download a JSON campaign save from **Save & Logs**. Importing normalizes older schemas and preserves safe defaults. The save contains ship state, systems, weapons, ammunition, removable upgrades, Upgrade Library, encounter enemies, Enemy Presets, disclosure choices, combat state, orders, and activity history.
+## Deploy on Render
 
-## Validation and privacy notes
+1. Replace the files in the existing repository with this package.
+2. Commit and push.
+3. Redeploy the Render service.
+4. Use `npm install` as the build command, `npm start` as the start command, and `/api/health` as the health check.
+5. Close any older installed PWA and reopen the deployment so cache version 6.10.2 activates.
 
-- Mutating controls are checked on the server against the connected role.
-- DM-only combat data, enemy exact HP, presets, and upgrade library are omitted from crew payloads.
-- Lookout information is filtered on the server, not merely hidden with CSS.
-- Numeric inputs are normalized again on the server even after browser validation.
-- Weapon damage expressions use the form `NdS`, optionally followed by a signed flat modifier (for example `4d10+3`).
-
-## Tests
+## Test
 
 ```bash
 npm test
-npm run check
 ```
 
-The suite covers the AC rules, damage-die degradation, random system damage, privacy filtering, ammunition, per-weapon To Hit, save migration, one-click enemy initiative, blank initiative behavior, DM authorization, and the numeric quick-entry contract.
+The suite covers room creation, SSE synchronization, authorization, combat, reserves and reloads, removable weapon and system upgrades, Enemy Preset creation/editing/copying/deletion, campaign persistence, migration, Hull and Shield AC activation rules, Helm/Evasion tiers, and restored full-build functionality.
+
+## Persistence note
+
+Active rooms remain in server memory, so a server restart clears them. Download a save from **DM → Saves** before ending a session. Upgrade Library presets and Enemy Presets are part of that save and return when it is loaded into a new room.
+
+## Version 6.10.2 additions
+
+- **Compact Enemy Presets:** each preset system and weapon is displayed as a horizontal line, with its values and edit/remove controls on that same line. The layout wraps cleanly on phones.
+- **DM-only Combat Tracker:** encounter enemies appear automatically with exact Hull, Shields, AC, systems, weapons, ammunition, range, threat, and notes.
+- The DM can add or remove the player ship from the tracker, set initiative values, choose the active ship, advance turns and rounds, or reset the tracker.
+- Combat Tracker state is included in campaign downloads and DM autosaves, and is never included in crew-facing state.
+
+## Version 6.10.2 restored full build
+
+- Rebuilt from the complete v6.10.0 Combat Tracker codebase instead of the reduced replacement.
+- Added one-click server-side d20 initiative rolls for every enemy while preserving player initiative.
+- Added editable base To Hit to every player and enemy weapon, presets, Lookout disclosures, and Combat Tracker rows.
+- Numeric fields clear temporarily on focus so a replacement number can be typed immediately; leaving a required field untouched restores its previous value.
+- Retains compact Enemy Presets, DM Combat Tracker, system/weapon/ship upgrades, Upgrade Library, Hull + Shield AC, ammunition reserves, role stations, selective intelligence, saves/autosaves, PWA, Docker, and Render support.
