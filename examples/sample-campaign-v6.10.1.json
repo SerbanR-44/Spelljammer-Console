@@ -1,0 +1,762 @@
+{
+  "schemaVersion": 7,
+  "version": 1,
+  "createdAt": "2026-12-07T12:17:42.188Z",
+  "ship": {
+    "name": "Example: Celestial Resolute",
+    "systems": [
+      {
+        "id": "sys_f05776d8",
+        "key": "hull",
+        "name": "Hull Structure",
+        "currentHp": 60,
+        "maxHp": 60,
+        "baseAc": 12,
+        "repairPerSupply": 10,
+        "upgrades": [
+          {
+            "id": "upg_64fb2c65",
+            "name": "Adamantine Bracing",
+            "hp": 20,
+            "repair": 0,
+            "ac": 1,
+            "speed": 0,
+            "toHit": 0,
+            "damage": 0,
+            "magazine": 0,
+            "reserve": 0,
+            "shield": 0
+          }
+        ]
+      },
+      {
+        "id": "sys_6d261099",
+        "key": "shield",
+        "name": "Arcane Wards",
+        "currentHp": 30,
+        "maxHp": 30,
+        "baseAc": 2,
+        "repairPerSupply": 10,
+        "upgrades": []
+      },
+      {
+        "id": "sys_bb92b166",
+        "key": "helm",
+        "name": "Helm",
+        "currentHp": 25,
+        "maxHp": 25,
+        "baseAc": 0,
+        "repairPerSupply": 10,
+        "upgrades": []
+      },
+      {
+        "id": "sys_348fc048",
+        "key": "weapons",
+        "name": "Weapon Controls",
+        "currentHp": 25,
+        "maxHp": 25,
+        "baseAc": 0,
+        "repairPerSupply": 10,
+        "upgrades": [
+          {
+            "id": "upg_dfd20bb0",
+            "name": "Predictive Fire Control",
+            "hp": 0,
+            "repair": 0,
+            "ac": 0,
+            "speed": 0,
+            "toHit": 1,
+            "damage": 1,
+            "magazine": 0,
+            "reserve": 0,
+            "shield": 0
+          }
+        ]
+      },
+      {
+        "id": "sys_480ab54b",
+        "key": "sails",
+        "name": "Astral Sails",
+        "currentHp": 20,
+        "maxHp": 20,
+        "baseAc": 0,
+        "repairPerSupply": 10,
+        "upgrades": []
+      }
+    ],
+    "shields": {
+      "current": 30,
+      "max": 30
+    },
+    "repairSupplies": 8,
+    "heading": "N",
+    "speed": 0,
+    "maneuver": "Hold Course",
+    "maxSpeed": 8,
+    "weapons": [
+      {
+        "id": "wpn_a5496e98",
+        "name": "Forward Arcane Cannon",
+        "damage": "4d10+3",
+        "mount": "Front",
+        "range": "Medium",
+        "toHit": 4,
+        "magazine": 4,
+        "magazineMax": 4,
+        "reserve": 12,
+        "reserveMax": 12,
+        "upgrades": [
+          {
+            "id": "upg_28b8794d",
+            "name": "Long-range Aether Sight",
+            "hp": 0,
+            "repair": 0,
+            "ac": 0,
+            "speed": 0,
+            "toHit": 2,
+            "damage": 0,
+            "magazine": 0,
+            "reserve": 0,
+            "shield": 0
+          }
+        ]
+      },
+      {
+        "id": "wpn_7ff68ac6",
+        "name": "Port Ballista",
+        "damage": "2d10",
+        "mount": "Port",
+        "range": "Medium",
+        "toHit": 0,
+        "magazine": 4,
+        "magazineMax": 4,
+        "reserve": 12,
+        "reserveMax": 12,
+        "upgrades": []
+      },
+      {
+        "id": "wpn_43b6c0af",
+        "name": "Starboard Ballista",
+        "damage": "2d10",
+        "mount": "Starboard",
+        "range": "Medium",
+        "toHit": 0,
+        "magazine": 4,
+        "magazineMax": 4,
+        "reserve": 12,
+        "reserveMax": 12,
+        "upgrades": []
+      }
+    ],
+    "upgrades": [
+      {
+        "id": "upg_8ce23da8",
+        "name": "Fleet Ward Lattice",
+        "hp": 0,
+        "repair": 0,
+        "ac": 1,
+        "speed": 0,
+        "toHit": 0,
+        "damage": 0,
+        "magazine": 0,
+        "reserve": 0,
+        "shield": 10
+      }
+    ],
+    "alert": "Green"
+  },
+  "enemies": [
+    {
+      "id": "enemy_ab44f05b",
+      "name": "Scro Command Dreadnought",
+      "ac": 17,
+      "shields": {
+        "current": 50,
+        "max": 50
+      },
+      "systems": [
+        {
+          "id": "esys_7a0a2161",
+          "key": "hull",
+          "name": "Hull Structure",
+          "currentHp": 100,
+          "maxHp": 100,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_87a8a13e",
+          "key": "shield",
+          "name": "Arcane Wards",
+          "currentHp": 40,
+          "maxHp": 40,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_0483a50f",
+          "key": "helm",
+          "name": "Helm",
+          "currentHp": 30,
+          "maxHp": 30,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_acee3f52",
+          "key": "weapons",
+          "name": "Weapon Controls",
+          "currentHp": 35,
+          "maxHp": 35,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_f6cd327a",
+          "key": "life-support",
+          "name": "Life Support",
+          "currentHp": 20,
+          "maxHp": 20,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        }
+      ],
+      "weapons": [
+        {
+          "id": "ewpn_322a426b",
+          "name": "Heavy Bombard",
+          "damage": "4d10+4",
+          "mount": "Front",
+          "range": "Long",
+          "toHit": 8,
+          "upgrades": []
+        },
+        {
+          "id": "ewpn_5385b78e",
+          "name": "Port Mangonel Battery",
+          "damage": "3d10+2",
+          "mount": "Port",
+          "range": "Medium",
+          "toHit": 6,
+          "upgrades": []
+        },
+        {
+          "id": "ewpn_62ac6dd4",
+          "name": "Starboard Mangonel Battery",
+          "damage": "3d10+2",
+          "mount": "Starboard",
+          "range": "Medium",
+          "toHit": 6,
+          "upgrades": []
+        }
+      ],
+      "upgrades": [],
+      "range": "Long",
+      "threat": "Extreme",
+      "notes": "Command vessel with reinforced ward emitters.",
+      "reveal": {
+        "hull": true,
+        "shields": true,
+        "ac": true,
+        "weapons": true,
+        "systems": {
+          "esys_7a0a2161": true,
+          "esys_87a8a13e": true,
+          "esys_0483a50f": true,
+          "esys_acee3f52": true,
+          "esys_f6cd327a": true
+        }
+      }
+    },
+    {
+      "id": "enemy_8b4059ce",
+      "name": "Nautiloid Hunter",
+      "ac": 15,
+      "shields": {
+        "current": 25,
+        "max": 25
+      },
+      "systems": [
+        {
+          "id": "esys_b85d71a2",
+          "key": "hull",
+          "name": "Hull Structure",
+          "currentHp": 65,
+          "maxHp": 65,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_f711d1e7",
+          "key": "helm",
+          "name": "Psionic Helm",
+          "currentHp": 25,
+          "maxHp": 25,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_102db722",
+          "key": "weapons",
+          "name": "Weapon Controls",
+          "currentHp": 20,
+          "maxHp": 20,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        }
+      ],
+      "weapons": [
+        {
+          "id": "ewpn_6e3702b4",
+          "name": "Tentacle Ram",
+          "damage": "3d10+3",
+          "mount": "Front",
+          "range": "Close",
+          "toHit": 7,
+          "upgrades": []
+        },
+        {
+          "id": "ewpn_a9e2f060",
+          "name": "Mind Lance",
+          "damage": "2d10+2",
+          "mount": "Front",
+          "range": "Medium",
+          "toHit": 6,
+          "upgrades": []
+        }
+      ],
+      "upgrades": [],
+      "range": "Medium",
+      "threat": "Dangerous",
+      "notes": "Fast hunter that favors ramming attacks.",
+      "reveal": {
+        "hull": false,
+        "shields": false,
+        "ac": false,
+        "weapons": false,
+        "systems": {}
+      }
+    },
+    {
+      "id": "enemy_ea8213df",
+      "name": "Elven Flitter Squadron",
+      "ac": 18,
+      "shields": {
+        "current": 10,
+        "max": 10
+      },
+      "systems": [
+        {
+          "id": "esys_4635482b",
+          "key": "hull",
+          "name": "Flight Hulls",
+          "currentHp": 45,
+          "maxHp": 45,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_9014f339",
+          "key": "helm",
+          "name": "Linked Helms",
+          "currentHp": 20,
+          "maxHp": 20,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_777339dc",
+          "key": "weapons",
+          "name": "Volley Controls",
+          "currentHp": 20,
+          "maxHp": 20,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        }
+      ],
+      "weapons": [
+        {
+          "id": "ewpn_7bdc2f05",
+          "name": "Sunbolt Volley",
+          "damage": "3d8+3",
+          "mount": "Front",
+          "range": "Long",
+          "toHit": 9,
+          "upgrades": []
+        },
+        {
+          "id": "ewpn_f1f9e833",
+          "name": "Aft Scattershot",
+          "damage": "2d8",
+          "mount": "Aft",
+          "range": "Close",
+          "toHit": 5,
+          "upgrades": []
+        }
+      ],
+      "upgrades": [],
+      "range": "Long",
+      "threat": "Moderate",
+      "notes": "A linked flight represented as one tracker entry.",
+      "reveal": {
+        "hull": false,
+        "shields": false,
+        "ac": false,
+        "weapons": false,
+        "systems": {}
+      }
+    }
+  ],
+  "enemyPresets": [
+    {
+      "id": "preset_f59dfafa",
+      "name": "Preset — Scro Command Dreadnought",
+      "ac": 17,
+      "shields": {
+        "current": 50,
+        "max": 50
+      },
+      "systems": [
+        {
+          "id": "esys_90cb8cf7",
+          "key": "hull",
+          "name": "Hull Structure",
+          "currentHp": 100,
+          "maxHp": 100,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_a324d1fb",
+          "key": "shield",
+          "name": "Arcane Wards",
+          "currentHp": 40,
+          "maxHp": 40,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_6eeaa59b",
+          "key": "helm",
+          "name": "Helm",
+          "currentHp": 30,
+          "maxHp": 30,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_323b0895",
+          "key": "weapons",
+          "name": "Weapon Controls",
+          "currentHp": 35,
+          "maxHp": 35,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_ca47eacc",
+          "key": "life-support",
+          "name": "Life Support",
+          "currentHp": 20,
+          "maxHp": 20,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        }
+      ],
+      "weapons": [
+        {
+          "id": "ewpn_168897a5",
+          "name": "Heavy Bombard",
+          "damage": "4d10+4",
+          "mount": "Front",
+          "range": "Long",
+          "toHit": 8,
+          "upgrades": []
+        },
+        {
+          "id": "ewpn_203fd7bd",
+          "name": "Port Mangonel Battery",
+          "damage": "3d10+2",
+          "mount": "Port",
+          "range": "Medium",
+          "toHit": 6,
+          "upgrades": []
+        },
+        {
+          "id": "ewpn_12bd199e",
+          "name": "Starboard Mangonel Battery",
+          "damage": "3d10+2",
+          "mount": "Starboard",
+          "range": "Medium",
+          "toHit": 6,
+          "upgrades": []
+        }
+      ],
+      "upgrades": [],
+      "range": "Long",
+      "threat": "Extreme",
+      "notes": "Command vessel with reinforced ward emitters.",
+      "reveal": {
+        "hull": false,
+        "shields": false,
+        "ac": false,
+        "weapons": false,
+        "systems": {}
+      }
+    },
+    {
+      "id": "preset_1c4e6541",
+      "name": "Preset — Nautiloid Hunter",
+      "ac": 15,
+      "shields": {
+        "current": 25,
+        "max": 25
+      },
+      "systems": [
+        {
+          "id": "esys_f702723d",
+          "key": "hull",
+          "name": "Hull Structure",
+          "currentHp": 65,
+          "maxHp": 65,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_f56ae44c",
+          "key": "helm",
+          "name": "Psionic Helm",
+          "currentHp": 25,
+          "maxHp": 25,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_2e2c6cb3",
+          "key": "weapons",
+          "name": "Weapon Controls",
+          "currentHp": 20,
+          "maxHp": 20,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        }
+      ],
+      "weapons": [
+        {
+          "id": "ewpn_73b31318",
+          "name": "Tentacle Ram",
+          "damage": "3d10+3",
+          "mount": "Front",
+          "range": "Close",
+          "toHit": 7,
+          "upgrades": []
+        },
+        {
+          "id": "ewpn_caf050ee",
+          "name": "Mind Lance",
+          "damage": "2d10+2",
+          "mount": "Front",
+          "range": "Medium",
+          "toHit": 6,
+          "upgrades": []
+        }
+      ],
+      "upgrades": [],
+      "range": "Medium",
+      "threat": "Dangerous",
+      "notes": "Fast hunter that favors ramming attacks.",
+      "reveal": {
+        "hull": false,
+        "shields": false,
+        "ac": false,
+        "weapons": false,
+        "systems": {}
+      }
+    },
+    {
+      "id": "preset_83420124",
+      "name": "Preset — Elven Flitter Squadron",
+      "ac": 18,
+      "shields": {
+        "current": 10,
+        "max": 10
+      },
+      "systems": [
+        {
+          "id": "esys_57477087",
+          "key": "hull",
+          "name": "Flight Hulls",
+          "currentHp": 45,
+          "maxHp": 45,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_9e3b6f84",
+          "key": "helm",
+          "name": "Linked Helms",
+          "currentHp": 20,
+          "maxHp": 20,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        },
+        {
+          "id": "esys_4c0ce5aa",
+          "key": "weapons",
+          "name": "Volley Controls",
+          "currentHp": 20,
+          "maxHp": 20,
+          "baseAc": 0,
+          "repairPerSupply": 10,
+          "upgrades": []
+        }
+      ],
+      "weapons": [
+        {
+          "id": "ewpn_eb4f95e7",
+          "name": "Sunbolt Volley",
+          "damage": "3d8+3",
+          "mount": "Front",
+          "range": "Long",
+          "toHit": 9,
+          "upgrades": []
+        },
+        {
+          "id": "ewpn_8a6a4078",
+          "name": "Aft Scattershot",
+          "damage": "2d8",
+          "mount": "Aft",
+          "range": "Close",
+          "toHit": 5,
+          "upgrades": []
+        }
+      ],
+      "upgrades": [],
+      "range": "Long",
+      "threat": "Moderate",
+      "notes": "A linked flight represented as one tracker entry.",
+      "reveal": {
+        "hull": false,
+        "shields": false,
+        "ac": false,
+        "weapons": false,
+        "systems": {}
+      }
+    }
+  ],
+  "upgradeLibrary": [
+    {
+      "id": "upg_71d9e711",
+      "name": "Reinforced Bulkheads",
+      "hp": 15,
+      "repair": 0,
+      "ac": 0,
+      "speed": 0,
+      "toHit": 0,
+      "damage": 0,
+      "magazine": 0,
+      "reserve": 0,
+      "shield": 0,
+      "scope": "system"
+    },
+    {
+      "id": "upg_a8419dc9",
+      "name": "Arcane Targeting Lens",
+      "hp": 0,
+      "repair": 0,
+      "ac": 0,
+      "speed": 0,
+      "toHit": 2,
+      "damage": 0,
+      "magazine": 0,
+      "reserve": 0,
+      "shield": 0,
+      "scope": "weapon"
+    },
+    {
+      "id": "upg_9e246050",
+      "name": "Expanded Ammunition Vault",
+      "hp": 0,
+      "repair": 0,
+      "ac": 0,
+      "speed": 0,
+      "toHit": 0,
+      "damage": 0,
+      "magazine": 2,
+      "reserve": 12,
+      "shield": 0,
+      "scope": "ship"
+    },
+    {
+      "id": "upg_969b6f3a",
+      "name": "Warding Sigils",
+      "hp": 0,
+      "repair": 0,
+      "ac": 1,
+      "speed": 0,
+      "toHit": 0,
+      "damage": 0,
+      "magazine": 0,
+      "reserve": 0,
+      "shield": 10,
+      "scope": "ship"
+    }
+  ],
+  "orders": [
+    {
+      "id": "order_c66bf14a",
+      "at": "2026-12-07T12:17:42.190Z",
+      "from": "Captain Example",
+      "to": "Gunner",
+      "text": "Concentrate fire on the command dreadnought."
+    },
+    {
+      "id": "order_6d369b10",
+      "at": "2026-12-07T12:17:42.190Z",
+      "from": "Captain Example",
+      "to": "Engineer",
+      "text": "Hold two repair supplies for the Helm."
+    }
+  ],
+  "log": [
+    {
+      "id": "log_3c29959e",
+      "at": "2026-12-07T12:17:42.190Z",
+      "message": "Example campaign demonstrates full v6.10.1 state.",
+      "public": true
+    }
+  ],
+  "combat": {
+    "playerAdded": true,
+    "initiatives": {
+      "player-ship": 14,
+      "enemy_ab44f05b": 18,
+      "enemy_8b4059ce": 12,
+      "enemy_ea8213df": 16
+    },
+    "round": 2,
+    "activeId": "enemy_ab44f05b",
+    "lastEnemyRoll": null
+  }
+}
