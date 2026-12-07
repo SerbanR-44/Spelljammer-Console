@@ -1,6 +1,23 @@
-# Spelljammer Multiplayer Console — Enemy Presets and Hull + Shield AC
+# Spelljammer Multiplayer Console — Private Lookout Intelligence and Refined UI
 
-Version 6.10.2 keeps the complete restored multiplayer console and per-system player upgrades, restores the full Enemy Presets / Created Ships workflow, and calculates player-ship AC from independent Hull and Shield contributions.
+Version 6.10.3 keeps the complete restored v6.10.2 console while tightening Lookout privacy and making the interface cleaner, more consistent, and easier to use on desktop and phones.
+
+## Lookout privacy
+
+- The Lookout receives an enemy ship's name and, only when the DM enables disclosure, the names of its weapons.
+- Enemy Hull, shields, AC, range, threat, condition, and systems are not sent to the Lookout client.
+- Weapon damage, To Hit, mount, ammunition, reserve, and status are not sent to the Lookout client.
+- The normal **Enemies** tab also suppresses enemy statistics for the Lookout role.
+- The DM Workshop now has one clear **Show weapon names to Lookout** control per enemy instead of obsolete stat and system disclosure controls.
+
+## Interface refinements
+
+- Every tab has a station-aware heading and a short explanation of its purpose.
+- Navigation is sticky, horizontally scrollable, and uses a clearer active state.
+- Cards, spacing, controls, focus states, touch targets, and responsive layouts are more consistent.
+- The Lookout uses compact weapon-name chips and explicit classified/empty states.
+- Mobile action groups are easier to tap, while dense preset and Combat Tracker rows retain their compact layouts.
+- Reduced-motion preferences are respected.
 
 ## Enemy Presets / Created Ships
 
@@ -121,7 +138,7 @@ Create a room as the DM and share the site address plus the five-character room 
 2. Commit and push.
 3. Redeploy the Render service.
 4. Use `npm install` as the build command, `npm start` as the start command, and `/api/health` as the health check.
-5. Close any older installed PWA and reopen the deployment so cache version 6.10.2 activates.
+5. Close any older installed PWA and reopen the deployment so cache version 6.10.3 activates.
 
 ## Test
 
@@ -129,13 +146,13 @@ Create a room as the DM and share the site address plus the five-character room 
 npm test
 ```
 
-The suite covers room creation, SSE synchronization, authorization, combat, reserves and reloads, removable weapon and system upgrades, Enemy Preset creation/editing/copying/deletion, campaign persistence, migration, Hull and Shield AC activation rules, Helm/Evasion tiers, and restored full-build functionality.
+The suite covers room creation, SSE synchronization, authorization, Lookout privacy, combat, reserves and reloads, removable weapon and system upgrades, Enemy Preset creation/editing/copying/deletion, campaign persistence, migration, Hull and Shield AC activation rules, Helm/Evasion tiers, and restored full-build functionality.
 
 ## Persistence note
 
 Active rooms remain in server memory, so a server restart clears them. Download a save from **DM → Saves** before ending a session. Upgrade Library presets and Enemy Presets are part of that save and return when it is loaded into a new room.
 
-## Version 6.10.2 additions
+## Version 6.10.2 additions retained
 
 - **Compact Enemy Presets:** each preset system and weapon is displayed as a horizontal line, with its values and edit/remove controls on that same line. The layout wraps cleanly on phones.
 - **DM-only Combat Tracker:** encounter enemies appear automatically with exact Hull, Shields, AC, systems, weapons, ammunition, range, threat, and notes.
@@ -146,6 +163,13 @@ Active rooms remain in server memory, so a server restart clears them. Download 
 
 - Rebuilt from the complete v6.10.0 Combat Tracker codebase instead of the reduced replacement.
 - Added one-click server-side d20 initiative rolls for every enemy while preserving player initiative.
-- Added editable base To Hit to every player and enemy weapon, presets, Lookout disclosures, and Combat Tracker rows.
+- Added editable base To Hit to every player and enemy weapon, presets, and Combat Tracker rows. In v6.10.3, those values remain DM-only and are no longer included in Lookout disclosures.
 - Numeric fields clear temporarily on focus so a replacement number can be typed immediately; leaving a required field untouched restores its previous value.
 - Retains compact Enemy Presets, DM Combat Tracker, system/weapon/ship upgrades, Upgrade Library, Hull + Shield AC, ammunition reserves, role stations, selective intelligence, saves/autosaves, PWA, Docker, and Render support.
+
+## Version 6.10.3 additions
+
+- Lookout enemy intelligence is now names-only: disclosed weapon names are visible, while all enemy and weapon statistics remain private.
+- The server performs the redaction before sending state, so hidden values are not merely concealed by CSS or client rendering.
+- DM disclosure controls are simplified to one weapon-name toggle per enemy ship.
+- Added clearer tab descriptions, sticky navigation, stronger focus indicators, improved touch targets, denser spacing, compact Lookout weapon chips, and responsive action layouts.

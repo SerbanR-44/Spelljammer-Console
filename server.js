@@ -271,16 +271,16 @@ function enemyCondition(enemy) {
 }
 
 function sanitizeEnemyForPlayer(enemy, role) {
-  const result = { id: enemy.id, name: enemy.name, range: enemy.range, threat: enemy.threat, condition: enemyCondition(enemy) };
-  if (role !== 'lookout') return result;
-  const reveals = enemy.reveals || {};
-  result.hull = reveals.hull ? { percent: percentage(totals(enemy.systems || []).current, totals(enemy.systems || []).max) } : 'CLASSIFIED';
-  result.shields = reveals.shields ? { percent: percentage(enemy.shields.current, enemy.shields.max) } : 'CLASSIFIED';
-  result.ac = reveals.ac ? enemy.ac : 'CLASSIFIED';
-  result.weapons = reveals.weapons ? (enemy.weapons || []).map(w => ({ name: w.name, damage: w.damage, toHit: w.toHit, mount: w.mount, status: w.status })) : 'CLASSIFIED';
-  const revealedSystems = new Set(Array.isArray(reveals.systems) ? reveals.systems : []);
-  result.systems = (enemy.systems || []).map(s => revealedSystems.has(s.id) ? systemView(s, false) : { id: s.id, name: 'CLASSIFIED', percent: null, condition: 'CLASSIFIED' });
-  return result;
+  if (role === 'lookout') {
+    const reveals = enemy.reveals || {};
+    return {
+      id: enemy.id,
+      name: enemy.name,
+      // Lookouts may identify weapon names, but never receive enemy or weapon statistics.
+      weapons: reveals.weapons ? (enemy.weapons || []).map(weapon => ({ name: weapon.name })) : 'CLASSIFIED'
+    };
+  }
+  return { id: enemy.id, name: enemy.name, range: enemy.range, threat: enemy.threat, condition: enemyCondition(enemy) };
 }
 
 function publicSession(session) {
@@ -1177,7 +1177,7 @@ function createServer() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
-       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.10.2' });
+       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.10.3' });
 
       if (pathname === '/api/rooms' && req.method === 'POST') {
         const input = await body(req);

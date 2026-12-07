@@ -25,7 +25,7 @@ test('health endpoint reports HTTP plus SSE transport', async () => withServer(a
   assert.equal(response.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.transport, 'http+sse');
-  assert.equal(data.version, '6.10.2');
+  assert.equal(data.version, '6.10.3');
 }));
 
 test('Create command room returns immediately with a usable room and DM session', async () => withServer(async base => {
@@ -64,6 +64,37 @@ test('crew can join, change role, and receive filtered state', async () => withS
   const changed = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':joined.data.sessionId},body:JSON.stringify({type:'changeRole',payload:{role:'gunner'}})});
   assert.equal(changed.data.state.me.role, 'gunner');
 }));
+
+test('Lookout receives disclosed enemy weapon names but no enemy or weapon statistics', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const dmHeaders = {'content-type':'application/json','x-session-id':created.sessionId};
+  const added = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {
+    method:'POST', headers:dmHeaders, body:JSON.stringify({type:'dmAddEnemy',payload:{enemy:{
+      name:'Void Corsair', ac:19, range:'Close', threat:'Deadly', shields:{current:44,max:60},
+      systems:[{name:'Secret Helm',current:12,max:40}],
+      weapons:[{name:'Void Bombard',damage:'4d10',toHit:8,mount:'Front',ammo:2,baseMaxAmmo:5,reserveAmmo:9,baseMaxReserveAmmo:12,status:'Damaged'}]
+    }}})
+  });
+  const enemyId = added.data.state.enemies[0].id;
+  await jsonFetch(`${base}/api/rooms/${created.code}/action`, {
+    method:'POST', headers:dmHeaders, body:JSON.stringify({type:'dmSetReveal',payload:{enemyId,field:'weapons',value:true}})
+  });
+  const lookout = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {
+    method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({playerName:'Lookout',role:'lookout'})
+  })).data;
+  const contact = lookout.state.enemies[0];
+  assert.deepEqual(contact, {id:enemyId,name:'Void Corsair',weapons:[{name:'Void Bombard'}]});
+  for (const privateField of ['range','threat','condition','hull','shields','ac','systems']) assert.equal(contact[privateField], undefined);
+  const serialized = JSON.stringify(contact);
+  for (const secret of ['4d10','"toHit"','"mount"','"ammo"','"status"','Secret Helm','Deadly','Close']) assert.doesNotMatch(serialized, new RegExp(secret));
+}));
+
+test('Lookout interface labels the names-only privacy boundary and includes refined navigation', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../public/styles.css'), 'utf8');
+  for (const feature of ['Only weapon names are shown','Names only','Weapon profile classified','Show weapon names to Lookout','aria-selected']) assert.match(app,new RegExp(feature));
+  for (const selector of ['.tab-header','.lookout-grid','.weapon-chip','.disclosure-toggle','focus-visible','prefers-reduced-motion']) assert.match(css,new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
+});
 
 test('incoming damage randomly hits a live player system after shields', async () => withServer(async base => {
   const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})})).data;
@@ -438,8 +469,8 @@ test('full UI exposes Hull and Shield AC, Evasion rules, and upgrade AC fields',
   assert.match(app, /OFFLINE \(0 HP\)/);
   assert.match(app, /Evasive Action adds \+1 AC at speed 1–4 and \+2 AC at speed 5–8/);
   assert.match(app, /Armor Class bonus/);
-  assert.match(index, /Spelljammer Console v6\.10\.2/);
-  assert.match(worker, /spelljammer-v6102-restored-full-build/);
+  assert.match(index, /Spelljammer Console v6\.10\.3/);
+  assert.match(worker, /spelljammer-v6103-lookout-ui/);
 });
 
 test('every default player system owns an independent upgrade list', () => {

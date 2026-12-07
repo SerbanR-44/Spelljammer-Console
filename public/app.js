@@ -8,8 +8,8 @@ const appMessage = $('#app-message');
 const networkPill = $('#network-pill');
 const tabsEl = $('#tabs');
 const contentEl = $('#tab-content');
-const SESSION_KEY = 'spelljammerSessionV6102';
-const LEGACY_SESSION_KEYS = ['spelljammerSessionV6100', 'spelljammerSessionV692', 'spelljammerSessionV691', 'spelljammerSessionV680', 'spelljammerSessionV670', 'spelljammerSessionV661', 'spelljammerSessionV641'];
+const SESSION_KEY = 'spelljammerSessionV6103';
+const LEGACY_SESSION_KEYS = ['spelljammerSessionV6102', 'spelljammerSessionV6100', 'spelljammerSessionV692', 'spelljammerSessionV691', 'spelljammerSessionV680', 'spelljammerSessionV670', 'spelljammerSessionV661', 'spelljammerSessionV641'];
 
 let session = null;
 let state = null;
@@ -19,6 +19,22 @@ let requestInFlight = false;
 
 const TAB_LABELS = {
   overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', enemies: 'Enemies', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
+};
+
+const TAB_DESCRIPTIONS = {
+  overview: 'Live ship status, crew presence, weapons, and your assigned orders.',
+  bridge: 'Issue private orders and coordinate the crew.',
+  pilot: 'Set heading, speed, maneuver, and the firing side presented to the enemy.',
+  gunner: 'Choose a target, check firing solutions, and operate the weapons.',
+  engineer: 'Monitor system integrity and spend supplies on repairs.',
+  lookout: 'Identify enemy weapon names without exposing enemy or weapon statistics.',
+  enemies: 'Review vessels in the encounter and select a target.',
+  combat: 'DM-only initiative order and exact combatant details.',
+  workshop: 'DM-only controls for ships, systems, weapons, ammunition, and upgrades.',
+  library: 'Reusable system, weapon, and ship-wide upgrade presets.',
+  templates: 'Reusable enemy ships with compact system and weapon rows.',
+  saves: 'Download, restore, or reset the campaign state.',
+  log: 'Recent synchronized actions from across the command room.'
 };
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
@@ -143,8 +159,8 @@ function render() {
   renderSummary();
   const tabKeys = availableTabs(state.me.role);
   if (!tabKeys.includes(activeTab)) activeTab = 'overview';
-  tabsEl.innerHTML = tabKeys.map(key => `<button type="button" data-tab="${key}" class="${activeTab === key ? 'active' : ''}">${TAB_LABELS[key]}</button>`).join('');
-  contentEl.innerHTML = renderTab(activeTab);
+  tabsEl.innerHTML = tabKeys.map(key => `<button type="button" data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-selected="${activeTab === key}">${TAB_LABELS[key]}</button>`).join('');
+  contentEl.innerHTML = `<header class="tab-header"><div><p class="eyebrow">${escapeHtml(state.me.role)} station</p><h2>${escapeHtml(TAB_LABELS[activeTab])}</h2></div><p>${escapeHtml(TAB_DESCRIPTIONS[activeTab] || '')}</p></header>${renderTab(activeTab)}`;
 }
 
 function renderSummary() {
@@ -244,19 +260,18 @@ function renderEngineer() {
 }
 
 function renderLookout() {
-  return `<div class="content-grid"><article class="card full"><h3>Enemy intelligence <span class="tag">DM-controlled disclosure</span></h3><div class="system-grid">${state.enemies.map(enemy => `<div class="system"><div class="row"><strong>${escapeHtml(enemy.name)}</strong><span class="tag ${statusClass(enemy.condition)}">${escapeHtml(enemy.condition)}</span></div><p class="subtle">Range ${escapeHtml(enemy.range)} · Threat ${escapeHtml(enemy.threat)}</p>${intelLine('Hull', enemy.hull)}${intelLine('Shields', enemy.shields)}${intelLine('AC', enemy.ac)}${intelLine('Weapons', enemy.weapons)}<div class="list">${Array.isArray(enemy.systems) ? enemy.systems.map(s => s.name === 'CLASSIFIED' ? `<div class="list-item classified">SYSTEM CLASSIFIED</div>` : systemCard(s)).join('') : ''}</div></div>`).join('') || empty('No enemy telemetry.')}</div></article></div>`;
+  return `<div class="content-grid"><article class="card full"><div class="section-heading"><div><h3>Enemy weapon identification</h3><p class="subtle">Only weapon names are shown. Hull, shields, AC, range, threat, systems, damage, To Hit, mounts, ammunition, and status stay private to the DM.</p></div><span class="tag">Names only</span></div><div class="lookout-grid">${state.enemies.map(enemy => `<section class="lookout-contact"><div class="row"><strong>${escapeHtml(enemy.name)}</strong><span class="tag">Contact</span></div>${lookoutWeapons(enemy.weapons)}</section>`).join('') || empty('No enemy contacts have been added.')}</div></article></div>`;
 }
 
-function intelLine(label, value) {
-  if (value === undefined) return '';
-  if (value === 'CLASSIFIED') return `<p><b>${label}:</b> <span class="classified">CLASSIFIED</span></p>`;
-  if (value && typeof value === 'object' && 'percent' in value) return `<p><b>${label}:</b> ${value.percent}%</p>`;
-  if (Array.isArray(value)) return `<p><b>${label}:</b> ${value.map(v => `${escapeHtml(v.name)} (${escapeHtml(v.damage)} · To Hit ${signed(v.toHit || 0)})`).join(', ') || 'None'}</p>`;
-  return `<p><b>${label}:</b> ${escapeHtml(value)}</p>`;
+function lookoutWeapons(weapons) {
+  if (weapons === 'CLASSIFIED') return `<div class="privacy-note"><span aria-hidden="true">◈</span><div><strong>Weapon profile classified</strong><small>The DM has not disclosed this contact's weapons.</small></div></div>`;
+  if (!Array.isArray(weapons) || !weapons.length) return `<div class="privacy-note clear"><span aria-hidden="true">✓</span><div><strong>No weapons identified</strong><small>This contact has no disclosed armaments.</small></div></div>`;
+  return `<div class="weapon-chips" aria-label="Identified weapons">${weapons.map(weapon => `<span class="weapon-chip">${escapeHtml(weapon.name)}</span>`).join('')}</div>`;
 }
 
 function renderEnemies() {
-  return `<div class="content-grid"><article class="card full"><h3>Enemy ships</h3><div class="system-grid">${state.enemies.map(enemy => `<div class="system enemy-card ${state.me.targetId === enemy.id ? 'targeted' : ''}"><div class="row"><strong>${escapeHtml(enemy.name)}</strong><span class="tag ${statusClass(enemy.condition || 'Pristine')}">${escapeHtml(enemy.condition || `${enemy.systems?.reduce((n,s)=>n+s.current,0)}/${enemy.systems?.reduce((n,s)=>n+s.max,0)} HP`)}</span></div><div class="subtle">Range ${escapeHtml(enemy.range)} · Threat ${escapeHtml(enemy.threat)}</div>${state.me.role !== 'dm' ? `<button class="compact" data-action="select-target" data-id="${enemy.id}">${state.me.targetId === enemy.id ? 'Target selected' : 'Select target'}</button>` : `<div class="actions"><button class="compact" data-action="edit-enemy" data-id="${enemy.id}">Edit</button><button class="compact ghost" data-action="save-template" data-id="${enemy.id}">Save template</button><button class="compact danger" data-action="remove-enemy" data-id="${enemy.id}">Remove</button></div>`}</div>`).join('') || empty('No enemy ships in this encounter.')}</div></article></div>`;
+  const lookout = state.me.role === 'lookout';
+  return `<div class="content-grid"><article class="card full"><h3>Enemy ships</h3>${lookout ? `<p class="subtle">Enemy statistics are hidden at the Lookout station. Open Lookout to review disclosed weapon names.</p>` : ''}<div class="system-grid">${state.enemies.map(enemy => `<div class="system enemy-card ${state.me.targetId === enemy.id ? 'targeted' : ''}"><div class="row"><strong>${escapeHtml(enemy.name)}</strong>${lookout ? '<span class="tag">Contact</span>' : `<span class="tag ${statusClass(enemy.condition || 'Pristine')}">${escapeHtml(enemy.condition || `${enemy.systems?.reduce((n,s)=>n+s.current,0)}/${enemy.systems?.reduce((n,s)=>n+s.max,0)} HP`)}</span>`}</div>${lookout ? '' : `<div class="subtle">Range ${escapeHtml(enemy.range)} · Threat ${escapeHtml(enemy.threat)}</div>`}${state.me.role !== 'dm' ? `<button class="compact" data-action="select-target" data-id="${enemy.id}">${state.me.targetId === enemy.id ? 'Target selected' : 'Select target'}</button>` : `<div class="actions"><button class="compact" data-action="edit-enemy" data-id="${enemy.id}">Edit</button><button class="compact ghost" data-action="save-template" data-id="${enemy.id}">Save template</button><button class="compact danger" data-action="remove-enemy" data-id="${enemy.id}">Remove</button></div>`}</div>`).join('') || empty('No enemy ships in this encounter.')}</div></article></div>`;
 }
 
 function systemBonusText(upgrade = {}) {
@@ -314,8 +329,8 @@ function renderDmEnemy(enemy) {
   const reveals = enemy.reveals || {};
   return `<div class="list-item"><div class="row"><strong>${escapeHtml(enemy.name)}</strong><span class="tag">Hull ${hull}/${maxHull} · Shields ${enemy.shields.current}/${enemy.shields.max}</span></div>
   <div class="actions"><button class="compact" data-action="edit-enemy" data-id="${enemy.id}">Stats</button><button class="compact" data-action="enemy-system" data-id="${enemy.id}">Add system</button><button class="compact" data-action="enemy-weapon" data-id="${enemy.id}">Add weapon</button><button class="compact ghost" data-action="save-template" data-id="${enemy.id}">Save as preset</button></div>
-  <div class="field-grid"><label><input type="checkbox" data-reveal="hull" data-enemy="${enemy.id}" ${reveals.hull?'checked':''}> Reveal Hull %</label><label><input type="checkbox" data-reveal="shields" data-enemy="${enemy.id}" ${reveals.shields?'checked':''}> Reveal Shields %</label><label><input type="checkbox" data-reveal="ac" data-enemy="${enemy.id}" ${reveals.ac?'checked':''}> Reveal AC</label><label><input type="checkbox" data-reveal="weapons" data-enemy="${enemy.id}" ${reveals.weapons?'checked':''}> Reveal Weapons</label></div>
-  <div class="system-grid">${enemy.systems.map(s => systemCard({...s,percent:Math.round(s.current/s.max*100),condition:s.current<=0?'Destroyed':s.current<s.max*.5?'Heavily Damaged':s.current<s.max?'Damaged':'Pristine'}, `<div class="actions"><label><input type="checkbox" data-reveal-system="${s.id}" data-enemy="${enemy.id}" ${(reveals.systems||[]).includes(s.id)?'checked':''}> Show to Lookout</label><button class="compact" data-action="edit-enemy-system" data-enemy="${enemy.id}" data-id="${s.id}">Edit</button><button class="compact danger" data-action="remove-enemy-system" data-enemy="${enemy.id}" data-id="${s.id}">Remove</button></div>`)).join('')}</div>
+  <label class="disclosure-toggle"><input type="checkbox" data-reveal="weapons" data-enemy="${enemy.id}" ${reveals.weapons?'checked':''}><span><strong>Show weapon names to Lookout</strong><small>Only names are shared; all enemy and weapon statistics remain DM-only.</small></span></label>
+  <div class="system-grid">${enemy.systems.map(s => systemCard({...s,percent:Math.round(s.current/s.max*100),condition:s.current<=0?'Destroyed':s.current<s.max*.5?'Heavily Damaged':s.current<s.max?'Damaged':'Pristine'}, `<div class="actions"><button class="compact" data-action="edit-enemy-system" data-enemy="${enemy.id}" data-id="${s.id}">Edit</button><button class="compact danger" data-action="remove-enemy-system" data-enemy="${enemy.id}" data-id="${s.id}">Remove</button></div>`)).join('')}</div>
   <div class="list">${enemy.weapons.map(w=>`<div class="list-item"><span>${escapeHtml(w.name)} · ${escapeHtml(w.damage)} · To Hit ${signed(w.toHit || 0)} · ${escapeHtml(w.mount)}</span><div class="actions"><button class="compact" data-action="edit-enemy-weapon" data-enemy="${enemy.id}" data-id="${w.id}">Edit</button><button class="compact danger" data-action="remove-enemy-weapon" data-enemy="${enemy.id}" data-id="${w.id}">Remove</button></div></div>`).join('')}</div></div>`;
 }
 
