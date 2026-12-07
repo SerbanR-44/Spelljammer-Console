@@ -1,92 +1,136 @@
-# Spelljammer Multiplayer Console v6.9.0
+# Spelljammer Multiplayer Console — Enemy Presets and Hull + Shield AC
 
-A phone-first, live multiplayer ship console for a Spelljammer-style tabletop campaign. The Dungeon Master creates a five-character command room; Captain, Pilot, Gunner, Engineer, and Lookout players join from their phones. No npm dependencies are required.
+Version 6.9.2 keeps the complete restored multiplayer console and per-system player upgrades, restores the full Enemy Presets / Created Ships workflow, and calculates player-ship AC from independent Hull and Shield contributions.
 
-## New in 6.9.0: upgrades for every player-ship system
+## Enemy Presets / Created Ships
 
-Every player-ship system has its own independent list of named, removable upgrades. In **DM → Workshop**, select **Upgrade** beside a system and choose any applicable bonus:
+The DM-only **Enemy Presets** tab supports a complete reusable ship library:
 
-| Bonus | Typical target | Effect |
-|---|---|---|
-| Maximum HP | Any system | Raises only that system's effective maximum HP; total hull updates because hull is the sum of all systems. |
-| Repair per supply | Any system | Adds to the normal 10 HP restored when the Engineer spends one repair supply on that system. |
-| AC | Hull Structure | Adds to player-ship AC independently of ship-wide AC upgrades. |
-| Maximum speed | Helm | Raises the speed ceiling determined by Helm integrity. |
-| To Hit / Damage | Weapon Controls | Applies to all player weapons, between ship-wide and per-weapon bonuses. |
-| Magazine / Reserve | Weapon Controls | Raises every player weapon's effective ammunition capacity. |
-| Shield capacity | Arcane Wards | Raises maximum shields. |
+- Save any configured encounter enemy as a reusable preset.
+- Edit preset name, AC, range, threat, notes, and shields.
+- Add, edit, or remove preset systems and weapons.
+- Add independent copies to an encounter with fresh enemy, system, and weapon IDs.
+- Delete a preset without affecting copies already in an encounter.
+- Retain presets when starting a new encounter.
+- Include presets in downloaded campaign saves and DM local autosaves, and restore them when a campaign is loaded.
 
-Installed system upgrades are shown under their target system in the DM Workshop and can be deleted individually. They may also be saved as **System** presets in the Upgrade Library, installed on another selected system, and removed from the library without deleting installed copies.
+## System-specific upgrades
 
-### Bonus order
+Every player-ship system owns an independent list of named, removable upgrades. A system preset can also be saved in the DM-only Upgrade Library and installed on any chosen system.
 
-- `Total weapon To Hit = Pilot modifier + ship-wide bonus + Weapon Controls bonus + individual weapon bonus`
-- `Total weapon Damage bonus = ship-wide bonus + Weapon Controls bonus + individual weapon bonus`
-- `Total AC = Hull Structure base AC + ship-wide AC + Hull Structure AC upgrades + Evasion AC`
-- Evasive Action at speed 1–4 adds `+1 AC`; speed 5 or higher adds `+2 AC`. It adds nothing at speed 0 or with a destroyed Helm.
+- **Maximum system HP** and **repair strength** work on any system.
+- **AC** contributes from Hull Structure upgrades and from upgrades on a system whose name contains `Ward` or `Shield`.
+- **Maximum speed** contributes only from the Helm.
+- **To Hit**, **Damage**, **magazine capacity**, and **reserve capacity** contribute from Weapon Controls to every player weapon.
+- **Shield capacity** contributes from a system whose name contains `Ward` or `Shield`, such as Arcane Wards.
+- Installed upgrades can be removed one at a time without affecting the system's other upgrades.
+- Removing a capacity upgrade clamps current HP, shields, speed, and ammunition safely.
+- Older saves automatically gain empty system-upgrade lists, and version 6.9-style bonus field names are migrated.
 
-## Existing console features retained
+## Player-ship Armor Class
 
-- **Captain:** private/station orders, priority, acknowledgements, crew presence.
-- **Pilot:** cardinal headings, maneuver selection, integrity-limited speed dropdown, weapon To Hit effects.
-- **Gunner:** directional firing arcs, scaled damage dice, magazine/reserve ammunition, reloads, ship-wide/system/per-weapon bonus breakdown, random enemy-system hits.
-- **Engineer:** visible, responsive system grid; percentage integrity; one-supply repairs; per-system repair bonuses.
-- **Lookout:** DM-controlled disclosures for enemy Hull, Shields, AC, Weapons, and individual systems; percentage-only intelligence and `CLASSIFIED` placeholders.
-- **DM Workshop:** exact system HP, system add/edit/remove, random incoming subsystem damage, weapons, ammunition, enemies, selective intelligence, round control, ship-wide upgrades, campaign import/export.
-- **Upgrade Library:** reusable system, weapon, and ship presets.
-- **Combat:** shields absorb first; overflow strikes a random operational subsystem; destroyed systems are excluded.
-- **Persistence:** active rooms autosave to `data/rooms.json`; campaign JSON download/upload is included.
-- **Networking:** reliable HTTP room creation plus reconnecting Server-Sent Events for live updates.
-- **Deployment:** local/LAN, Render configuration, Dockerfile, PWA manifest and offline shell caching.
+```text
+Total AC = active Hull AC + active Shield AC + ship-upgrade AC + Evasive Action bonus
+```
 
-## Run on your laptop
+- Hull AC is its configured base plus AC upgrades installed on **Hull Structure**.
+- Shield AC is its configured base plus AC upgrades installed on a `Ward` or `Shield` system, such as **Arcane Wards**.
+- Hull contributes no AC while Hull Structure is at **0 HP**.
+- Shield contributes no AC while current Shields are at **0 HP**.
+- If both have HP remaining, both contributions are included.
+- **Evasive Action** at speed 1–4 adds **+1 AC**.
+- **Evasive Action** at speed 5–8 adds **+2 AC**.
+- Speed 0, any other maneuver, or a destroyed Helm adds no Evasion bonus.
+- Ship-wide AC upgrades remain independent and continue to stack with active Hull, active Shield, and Evasion contributions.
+- The synchronized total and its base/upgrade/Evasion breakdown appear in the ship summary and relevant station views.
+- Older saves receive a default Hull Structure base AC of 15 and Shield base AC of 0.
 
-Requires **Node.js 20 or newer**.
+## Removable per-weapon upgrades
+
+In **DM Workshop → Player weapons**, every weapon now has its own list of named upgrades.
+
+- Select **Add weapon upgrade** to enter a name, To Hit bonus, and Damage bonus.
+- Add as many independent upgrades as needed to the same weapon.
+- The bonuses stack with one another, the Pilot modifier, and ship-wide upgrades.
+- Select **Delete upgrade** beside an installed entry to remove only that upgrade.
+- Select **Save to library** to retain an installed upgrade as a reusable preset.
+- Older version 6.6 saves with one aggregate weapon bonus migrate automatically to a removable entry named **Legacy weapon upgrade**.
+
+The Gunner continues to see the full bonus breakdown. The server adds the combined Damage bonus exactly once after the Gunner enters the rolled dice total.
+
+## Upgrade Library tab
+
+The DM has an **Upgrade Library** tab with separate system, weapon, and ship-wide presets.
+
+- Create a system preset directly or save one from an installed system upgrade.
+- Install a system preset by choosing the destination player-ship system.
+- Create a weapon preset directly or save one from an installed weapon upgrade.
+- Create a ship preset directly or save an installed ship-wide upgrade.
+- Install a weapon preset by choosing the destination weapon.
+- Install a ship preset with one confirmation.
+- Delete a preset without affecting copies already installed on a weapon or ship.
+- Presets survive **New ship**, are included in JSON saves and local autosaves, and are restored when a save is loaded.
+
+Only the DM receives the library data or can change upgrades and presets.
+
+## Ammunition model
+
+- Every player weapon has a loaded magazine, maximum magazine capacity, reserve, and maximum reserve capacity.
+- Firing spends one loaded round.
+- Reloading moves only the rounds needed from reserve into the magazine.
+- Low reserves produce a partial reload; zero reserve blocks reloading.
+- The DM can edit each weapon's loaded ammunition, base magazine capacity, current reserve, and base reserve capacity.
+- Ship-wide upgrades can independently increase magazine capacity and reserve ammunition for every weapon.
+- Removing a ship-wide capacity upgrade safely reverses and clamps its effects.
+
+## Networking and gameplay retained
+
+- HTTPS room creation and commands
+- Server-Sent Events live synchronization with automatic reconnection
+- Captain orders and order status
+- Pilot heading, speed, maneuver, firing side, Helm restrictions, and attack modifiers
+- Gunner target selection, directional mounts, finite ammunition, and Weapon Controls dice reduction
+- Random player and enemy subsystem damage
+- Engineer repairs and repair supplies
+- DM-editable player/enemy systems, shields, weapons, resources, and upgrades
+- Per-system named upgrades and reusable system presets
+- Lookout disclosure controls
+- Fully editable reusable enemy presets in **Enemy Presets / Created Ships**
+- JSON save/load, New Ship, and DM local autosave
+- Role changes, live presence, encounter log, responsive phone layouts, Docker, and Render support
+
+## Run locally
+
+Requires Node.js 20 or newer. There are no package dependencies.
 
 ```bash
 npm start
 ```
 
-Open `http://localhost:3000` on the laptop. Create a command room.
-
-For players on the same Wi-Fi, find the laptop's local IPv4 address (`ipconfig` on Windows, `ip addr` on Linux, or Network settings on macOS). Players open, for example:
+Open:
 
 ```text
-http://192.168.1.20:3000
+http://localhost:3000
 ```
 
-If players are not on the same network, deploy to a Node-compatible host such as Render or use a secure tunnel. The room state lives on the server, not separately on each phone.
+Create a room as the DM and share the site address plus the five-character room code.
 
-## Render
+## Deploy on Render
 
-The included `render.yaml` uses:
+1. Replace the files in the existing repository with this package.
+2. Commit and push.
+3. Redeploy the Render service.
+4. Use `npm install` as the build command, `npm start` as the start command, and `/api/health` as the health check.
+5. Close any older installed PWA and reopen the deployment so cache version 6.9.2 activates.
 
-```text
-Build command: npm install
-Start command: npm start
-Health check: /api/health
-```
-
-Free instances may have ephemeral storage; use a persistent disk or regularly download campaign saves if long-term room persistence matters.
-
-## Docker
-
-```bash
-docker build -t spelljammer-console .
-docker run --rm -p 3000:3000 -v spelljammer-data:/app/data spelljammer-console
-```
-
-## Testing
+## Test
 
 ```bash
 npm test
 ```
 
-The test suite covers system-scoped bonuses, stacking and removal, presets, privacy, migration, AC, Evasion, Helm limits, weapon degradation, reloads, random subsystem damage, HTTP room creation, authorization, and static/PWA delivery.
+The suite covers room creation, SSE synchronization, authorization, combat, reserves and reloads, removable weapon and system upgrades, Enemy Preset creation/editing/copying/deletion, campaign persistence, migration, Hull and Shield AC activation rules, Helm/Evasion tiers, and restored full-build functionality.
 
-## Updating an earlier deployment
+## Persistence note
 
-1. Replace the old project files with this package.
-2. Keep or restore any campaign JSON saves you need.
-3. Redeploy with Node.js 20+.
-4. Fully close and reopen the installed PWA, or refresh the browser, so cache `spelljammer-console-v6.9.0-system-upgrades` replaces the older client.
+Active rooms remain in server memory, so a server restart clears them. Download a save from **DM → Saves** before ending a session. Upgrade Library presets and Enemy Presets are part of that save and return when it is loaded into a new room.
