@@ -1,8 +1,8 @@
 {
   "name": "spelljammer-multiplayer-console",
-  "version": "6.9.2",
+  "version": "6.10.0",
   "private": true,
-  "description": "Full multiplayer Spelljammer console with Enemy Presets, Hull and Shield AC, system-specific upgrades, combat tools, saves, and upgrade libraries",
+  "description": "Full multiplayer Spelljammer console with compact Enemy Presets, a DM-only Combat Tracker, Hull and Shield AC, system-specific upgrades, saves, and upgrade libraries",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

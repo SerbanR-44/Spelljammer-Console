@@ -1,4 +1,4 @@
-const CACHE = 'spelljammer-v692-full-enemy-presets-hull-shield-ac';
+const CACHE = 'spelljammer-v6100-combat-tracker-compact-presets';
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil((async()=>{for(const key of await caches.keys())if(key!==CACHE)await caches.delete(key);await self.clients.claim();})()));
 self.addEventListener('fetch', event => {

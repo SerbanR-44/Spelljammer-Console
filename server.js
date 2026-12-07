@@ -52,7 +52,7 @@ function defaultSystems() {
 
 function defaultState(shipName = 'The Astral Wren') {
   return {
-    schemaVersion: 9,
+    schemaVersion: 10,
     ship: {
       name: text(shipName, 60) || 'The Astral Wren',
       shields: { current: 100, max: 100, baseAc: 0 },
@@ -68,6 +68,7 @@ function defaultState(shipName = 'The Astral Wren') {
     pilot: { speed: 0, maneuver: 'Hold Course', heading: 'N', engagementSide: 'Front' },
     enemies: [],
     templates: [],
+    combatTracker: { includePlayerShip: false, round: 1, activeCombatantId: null, initiatives: {} },
     orders: [],
     log: [{ id: id('log'), at: new Date().toISOString(), text: 'Command room initialized.' }]
   };
@@ -313,6 +314,7 @@ function stateFor(room, session) {
   if (isDm) {
     base.ship.hull = hull;
     base.ship.shields = { current: state.ship.shields.current, max: effectiveShieldMax(state.ship), baseMax: state.ship.shields.max, baseAc: state.ship.shields.baseAc || 0 };
+    base.combatTracker = state.combatTracker;
     base.fullState = state;
   }
   return base;
@@ -353,6 +355,13 @@ function roleAllowed(session, ...roles) {
 
 function requireDm(session) {
   if (session.role !== 'dm') throw new Error('DM access required.');
+}
+
+function combatantIds(state) {
+  return [
+    ...(state.combatTracker.includePlayerShip ? ['player-ship'] : []),
+    ...state.enemies.map(enemy => enemy.id)
+  ];
 }
 
 function normalizeSystem(raw, existing) {
@@ -509,6 +518,27 @@ function normalizeTemplate(raw = {}, existing) {
   return template;
 }
 
+function normalizeCombatTracker(raw = {}, enemies = []) {
+  const validIds = new Set(['player-ship', ...enemies.map(enemy => enemy.id)]);
+  const initiatives = {};
+  if (raw.initiatives && typeof raw.initiatives === 'object' && !Array.isArray(raw.initiatives)) {
+    for (const [combatantId, value] of Object.entries(raw.initiatives)) {
+      if (validIds.has(combatantId) && Number.isFinite(Number(value))) initiatives[combatantId] = clamp(Math.floor(Number(value)), -99, 999);
+    }
+  }
+  const includePlayerShip = Boolean(raw.includePlayerShip);
+  if (!includePlayerShip) delete initiatives['player-ship'];
+  const activeCombatantId = validIds.has(raw.activeCombatantId) && (raw.activeCombatantId !== 'player-ship' || includePlayerShip)
+    ? raw.activeCombatantId
+    : null;
+  return {
+    includePlayerShip,
+    round: Math.max(1, Math.floor(Number(raw.round) || 1)),
+    activeCombatantId,
+    initiatives
+  };
+}
+
 function migrateState(raw, fallbackName) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid save file.');
   const fresh = defaultState(raw.ship?.name || fallbackName);
@@ -543,6 +573,7 @@ function migrateState(raw, fallbackName) {
     return enemy;
   }) : [];
   fresh.templates = Array.isArray(raw.templates) ? raw.templates.slice(0, 100).map(template => normalizeTemplate(template)) : [];
+  fresh.combatTracker = normalizeCombatTracker(raw.combatTracker, fresh.enemies);
   fresh.orders = Array.isArray(raw.orders) ? raw.orders.slice(-200) : [];
   fresh.log = Array.isArray(raw.log) ? raw.log.slice(-300) : fresh.log;
   return fresh;
@@ -838,6 +869,55 @@ function handleAction(room, session, type, payload = {}) {
       }
       break;
     }
+    case 'dmTogglePlayerCombatant': {
+      requireDm(session);
+      state.combatTracker.includePlayerShip = Boolean(payload.include);
+      if (!state.combatTracker.includePlayerShip) {
+        delete state.combatTracker.initiatives['player-ship'];
+        if (state.combatTracker.activeCombatantId === 'player-ship') state.combatTracker.activeCombatantId = null;
+        log(room, 'DM removed the player ship from the combat tracker.');
+      } else {
+        log(room, 'DM added the player ship to the combat tracker.');
+      }
+      break;
+    }
+    case 'dmSetCombatantInitiative': {
+      requireDm(session);
+      const combatantId = text(payload.combatantId, 100);
+      if (!combatantIds(state).includes(combatantId)) throw new Error('Combatant is not available in the tracker.');
+      state.combatTracker.initiatives[combatantId] = clamp(Math.floor(Number(payload.initiative)), -99, 999);
+      break;
+    }
+    case 'dmSetActiveCombatant': {
+      requireDm(session);
+      const combatantId = text(payload.combatantId, 100);
+      if (!combatantIds(state).includes(combatantId)) throw new Error('Combatant is not available in the tracker.');
+      state.combatTracker.activeCombatantId = combatantId;
+      break;
+    }
+    case 'dmAdvanceCombatTurn': {
+      requireDm(session);
+      const order = combatantIds(state).sort((a, b) => {
+        const initiativeDifference = Number(state.combatTracker.initiatives[b] || 0) - Number(state.combatTracker.initiatives[a] || 0);
+        return initiativeDifference || a.localeCompare(b);
+      });
+      if (!order.length) throw new Error('Add an enemy or the player ship before advancing combat.');
+      const currentIndex = order.indexOf(state.combatTracker.activeCombatantId);
+      if (currentIndex < 0) state.combatTracker.activeCombatantId = order[0];
+      else if (currentIndex === order.length - 1) {
+        state.combatTracker.activeCombatantId = order[0];
+        state.combatTracker.round += 1;
+      } else state.combatTracker.activeCombatantId = order[currentIndex + 1];
+      break;
+    }
+    case 'dmResetCombatTracker': {
+      requireDm(session);
+      state.combatTracker.round = 1;
+      state.combatTracker.activeCombatantId = null;
+      state.combatTracker.initiatives = {};
+      log(room, 'DM reset the combat tracker.');
+      break;
+    }
     case 'dmAddEnemy': {
       requireDm(session);
       const enemy = makeEnemy(payload.enemy || {});
@@ -863,6 +943,8 @@ function handleAction(room, session, type, payload = {}) {
     case 'dmRemoveEnemy': {
       requireDm(session);
       state.enemies = state.enemies.filter(e => e.id !== payload.enemyId);
+      delete state.combatTracker.initiatives[payload.enemyId];
+      if (state.combatTracker.activeCombatantId === payload.enemyId) state.combatTracker.activeCombatantId = null;
       for (const s of room.sessions.values()) if (s.targetId === payload.enemyId) s.targetId = null;
       break;
     }
@@ -1073,7 +1155,7 @@ function createServer() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
-       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.9.2' });
+       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.10.0' });
 
       if (pathname === '/api/rooms' && req.method === 'POST') {
         const input = await body(req);

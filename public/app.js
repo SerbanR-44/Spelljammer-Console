@@ -8,8 +8,8 @@ const appMessage = $('#app-message');
 const networkPill = $('#network-pill');
 const tabsEl = $('#tabs');
 const contentEl = $('#tab-content');
-const SESSION_KEY = 'spelljammerSessionV692';
-const LEGACY_SESSION_KEYS = ['spelljammerSessionV691', 'spelljammerSessionV680', 'spelljammerSessionV670', 'spelljammerSessionV661', 'spelljammerSessionV641'];
+const SESSION_KEY = 'spelljammerSessionV6100';
+const LEGACY_SESSION_KEYS = ['spelljammerSessionV692', 'spelljammerSessionV691', 'spelljammerSessionV680', 'spelljammerSessionV670', 'spelljammerSessionV661', 'spelljammerSessionV641'];
 
 let session = null;
 let state = null;
@@ -18,7 +18,7 @@ let activeTab = 'overview';
 let requestInFlight = false;
 
 const TAB_LABELS = {
-  overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', enemies: 'Enemies', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
+  overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', enemies: 'Enemies', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
 };
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
@@ -129,7 +129,7 @@ function availableTabs(role) {
   if (['engineer','dm'].includes(role)) result.push('engineer');
   if (['lookout','dm'].includes(role)) result.push('lookout');
   result.push('enemies');
-  if (role === 'dm') result.push('workshop','library','templates','saves');
+  if (role === 'dm') result.push('combat','workshop','library','templates','saves');
   result.push('log');
   return result;
 }
@@ -169,7 +169,7 @@ function armorClassCard(title = 'Player-ship Armor Class') {
 }
 
 function renderTab(tab) {
-  const renderers = { overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, enemies: renderEnemies, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
+  const renderers = { overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, enemies: renderEnemies, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
   return (renderers[tab] || renderOverview)();
 }
 
@@ -323,11 +323,49 @@ function renderTemplates() {
   const cards = state.templates.map(template => {
     const hull = (template.systems || []).reduce((total, system) => total + Number(system.current || 0), 0);
     const maxHull = (template.systems || []).reduce((total, system) => total + Number(system.max || 0), 0);
-    const systems = (template.systems || []).map(system => `<div class="list-item"><div class="row"><strong>${escapeHtml(system.name)}</strong><span class="tag">${system.current}/${system.max} HP</span></div><div class="actions"><button class="compact" data-action="edit-template-system" data-template="${template.id}" data-id="${system.id}">Edit</button><button class="compact danger" data-action="remove-template-system" data-template="${template.id}" data-id="${system.id}">Remove</button></div></div>`).join('');
-    const weapons = (template.weapons || []).map(weapon => `<div class="list-item"><div class="row"><strong>${escapeHtml(weapon.name)}</strong><span class="tag">${escapeHtml(weapon.damage)} · ${escapeHtml(weapon.mount)}</span></div><div class="actions"><button class="compact" data-action="edit-template-weapon" data-template="${template.id}" data-id="${weapon.id}">Edit</button><button class="compact danger" data-action="remove-template-weapon" data-template="${template.id}" data-id="${weapon.id}">Remove</button></div></div>`).join('');
-    return `<article class="card full"><div class="row"><div><h3>${escapeHtml(template.name)}</h3><p class="subtle">Reusable enemy ship preset · Hull ${hull}/${maxHull} · Shields ${template.shields.current}/${template.shields.max} · AC ${template.ac} · ${escapeHtml(template.range)} · ${escapeHtml(template.threat)}</p></div><span class="tag">${template.systems?.length || 0} systems · ${template.weapons?.length || 0} weapons</span></div><div class="actions"><button data-action="add-template" data-id="${template.id}">Add independent copy</button><button class="compact" data-action="edit-template" data-id="${template.id}">Edit preset stats</button><button class="compact" data-action="template-system" data-id="${template.id}">Add system</button><button class="compact" data-action="template-weapon" data-id="${template.id}">Add weapon</button><button class="danger" data-action="delete-template" data-id="${template.id}">Delete preset</button></div><div class="content-grid"><div><h4>Preset systems</h4><div class="list">${systems || empty('No systems saved.')}</div></div><div><h4>Preset weapons</h4><div class="list">${weapons || empty('No weapons saved.')}</div></div></div></article>`;
+    const systems = (template.systems || []).map(system => `<div class="preset-line preset-system-line"><strong>${escapeHtml(system.name)}</strong><span>${system.current}/${system.max} HP</span><span>${percentageLabel(system.current, system.max)} integrity</span><div class="preset-line-actions"><button class="compact" data-action="edit-template-system" data-template="${template.id}" data-id="${system.id}">Edit</button><button class="compact danger" data-action="remove-template-system" data-template="${template.id}" data-id="${system.id}">Remove</button></div></div>`).join('');
+    const weapons = (template.weapons || []).map(weapon => `<div class="preset-line preset-weapon-line"><strong>${escapeHtml(weapon.name)}</strong><span>${escapeHtml(weapon.damage)}</span><span>${escapeHtml(weapon.mount)} · Ammo ${weapon.ammo}/${weapon.baseMaxAmmo} · Reserve ${weapon.reserveAmmo}/${weapon.baseMaxReserveAmmo}</span><div class="preset-line-actions"><button class="compact" data-action="edit-template-weapon" data-template="${template.id}" data-id="${weapon.id}">Edit</button><button class="compact danger" data-action="remove-template-weapon" data-template="${template.id}" data-id="${weapon.id}">Remove</button></div></div>`).join('');
+    return `<article class="card full preset-card"><div class="row"><div><h3>${escapeHtml(template.name)}</h3><p class="subtle">Reusable enemy ship preset · Hull ${hull}/${maxHull} · Shields ${template.shields.current}/${template.shields.max} · AC ${template.ac} · ${escapeHtml(template.range)} · ${escapeHtml(template.threat)}</p></div><span class="tag">${template.systems?.length || 0} systems · ${template.weapons?.length || 0} weapons</span></div><div class="actions"><button data-action="add-template" data-id="${template.id}">Add independent copy</button><button class="compact" data-action="edit-template" data-id="${template.id}">Edit preset stats</button><button class="compact" data-action="template-system" data-id="${template.id}">Add system</button><button class="compact" data-action="template-weapon" data-id="${template.id}">Add weapon</button><button class="danger" data-action="delete-template" data-id="${template.id}">Delete preset</button></div><section class="preset-section"><h4>Preset systems <span class="tag">one system per line</span></h4><div class="preset-lines">${systems || empty('No systems saved.')}</div></section><section class="preset-section"><h4>Preset weapons</h4><div class="preset-lines">${weapons || empty('No weapons saved.')}</div></section></article>`;
   }).join('');
-  return `<div class="content-grid"><article class="card full"><h3>Enemy Presets / Created Ships</h3><p class="subtle">Save a configured enemy as a reusable preset, edit the preset independently, and add fresh copies to any encounter. Presets are included in campaign downloads and DM local autosaves.</p><div class="actions"><button data-action="save-enemy-preset" ${state.enemies.length ? '' : 'disabled'}>Save encounter enemy as preset</button></div></article>${cards || `<article class="card full">${empty('No enemy presets saved yet. Configure an enemy, then save it here or from the Enemies/Workshop tabs.')}</article>`}</div>`;
+  return `<div class="content-grid"><article class="card full"><h3>Enemy Presets / Created Ships</h3><p class="subtle">Save a configured enemy as a reusable preset, edit the preset independently, and add fresh copies to any encounter. Systems and weapons use compact horizontal lines instead of bulky columns. Presets are included in campaign downloads and DM local autosaves.</p><div class="actions"><button data-action="save-enemy-preset" ${state.enemies.length ? '' : 'disabled'}>Save encounter enemy as preset</button></div></article>${cards || `<article class="card full">${empty('No enemy presets saved yet. Configure an enemy, then save it here or from the Enemies/Workshop tabs.')}</article>`}</div>`;
+}
+
+function percentageLabel(current, maximum) {
+  return `${maximum > 0 ? Math.round((Number(current) / Number(maximum)) * 100) : 0}%`;
+}
+
+function combatSystemRows(systems = []) {
+  return systems.map(system => `<div class="combat-detail-line"><strong>${escapeHtml(system.name)}</strong><span>${system.current}/${system.max} HP</span><span>${percentageLabel(system.current, system.max)}</span></div>`).join('') || empty('No systems installed.');
+}
+
+function combatWeaponRows(weapons = [], playerShip = false) {
+  return weapons.map(weapon => {
+    const damage = playerShip ? weapon.effectiveDamage : weapon.damage;
+    const loadedMax = playerShip ? weapon.maxAmmo : weapon.baseMaxAmmo;
+    const reserveMax = playerShip ? weapon.maxReserveAmmo : weapon.baseMaxReserveAmmo;
+    const attack = playerShip ? ` · To Hit ${signed(weapon.attackModifier)} · Damage ${signed(weapon.damageBonus)}` : '';
+    return `<div class="combat-detail-line"><strong>${escapeHtml(weapon.name)}</strong><span>${escapeHtml(damage)}${attack}</span><span>${escapeHtml(weapon.mount)} · Mag ${weapon.ammo}/${loadedMax} · Reserve ${weapon.reserveAmmo}/${reserveMax}</span></div>`;
+  }).join('') || empty('No weapons installed.');
+}
+
+function renderCombatTracker() {
+  const tracker = state.combatTracker || {includePlayerShip:false,round:1,activeCombatantId:null,initiatives:{}};
+  const combatants = state.enemies.map(enemy => ({id:enemy.id,name:enemy.name,kind:'enemy',enemy}));
+  if (tracker.includePlayerShip) combatants.push({id:'player-ship',name:state.ship.name,kind:'player'});
+  combatants.sort((a, b) => Number(tracker.initiatives[b.id] || 0) - Number(tracker.initiatives[a.id] || 0) || a.name.localeCompare(b.name));
+  const active = combatants.find(combatant => combatant.id === tracker.activeCombatantId);
+  const cards = combatants.map(combatant => {
+    const initiative = Number(tracker.initiatives[combatant.id] || 0);
+    const isActive = combatant.id === tracker.activeCombatantId;
+    if (combatant.kind === 'player') {
+      return `<article class="card full combat-card ${isActive ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">PLAYER SHIP</p><h3>${escapeHtml(state.ship.name)}</h3></div><div class="actions"><span class="tag ${isActive ? 'good' : ''}">${isActive ? 'ACTIVE TURN' : `Initiative ${initiative}`}</span><button class="compact" data-action="set-combat-initiative" data-id="player-ship">Set initiative</button><button class="compact ghost" data-action="set-active-combatant" data-id="player-ship">Make active</button><button class="compact danger" data-action="toggle-player-combatant" data-include="false">Remove player ship</button></div></div><div class="combat-stats"><span><b>Hull</b> ${state.ship.hull.current}/${state.ship.hull.max}</span><span><b>Shields</b> ${state.ship.shields.current}/${state.ship.shields.max}</span><span><b>AC</b> ${state.ship.ac.total}</span><span><b>Speed</b> ${state.pilot.speed}/${state.pilot.maxSpeed}</span></div><details open><summary>Systems · ${state.ship.systems.length}</summary><div class="combat-detail-lines">${combatSystemRows(state.ship.systems)}</div></details><details open><summary>Weapons · ${state.ship.weapons.length}</summary><div class="combat-detail-lines">${combatWeaponRows(state.ship.weapons, true)}</div></details></article>`;
+    }
+    const enemy = combatant.enemy;
+    const hull = enemy.systems.reduce((total, system) => total + Number(system.current || 0), 0);
+    const maxHull = enemy.systems.reduce((total, system) => total + Number(system.max || 0), 0);
+    return `<article class="card full combat-card ${isActive ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">ENEMY SHIP</p><h3>${escapeHtml(enemy.name)}</h3></div><div class="actions"><span class="tag ${isActive ? 'good' : ''}">${isActive ? 'ACTIVE TURN' : `Initiative ${initiative}`}</span><button class="compact" data-action="set-combat-initiative" data-id="${enemy.id}">Set initiative</button><button class="compact ghost" data-action="set-active-combatant" data-id="${enemy.id}">Make active</button></div></div><div class="combat-stats"><span><b>Hull</b> ${hull}/${maxHull}</span><span><b>Shields</b> ${enemy.shields.current}/${enemy.shields.max}</span><span><b>AC</b> ${enemy.ac}</span><span><b>Range</b> ${escapeHtml(enemy.range)}</span><span><b>Threat</b> ${escapeHtml(enemy.threat)}</span></div>${enemy.notes ? `<p class="subtle">${escapeHtml(enemy.notes)}</p>` : ''}<details open><summary>Systems · ${enemy.systems.length}</summary><div class="combat-detail-lines">${combatSystemRows(enemy.systems)}</div></details><details open><summary>Weapons · ${enemy.weapons.length}</summary><div class="combat-detail-lines">${combatWeaponRows(enemy.weapons)}</div></details></article>`;
+  }).join('');
+  return `<div class="content-grid"><article class="card full combat-toolbar"><div><p class="eyebrow">DM ONLY</p><h3>Combat Tracker · Round ${tracker.round}</h3><p class="subtle">Every encounter enemy appears automatically with exact stats, systems, and weapons. Add the player ship when it joins the initiative order.</p></div><div class="actions"><button data-action="toggle-player-combatant" data-include="true" ${tracker.includePlayerShip ? 'disabled' : ''}>Add player ship</button><button data-action="advance-combat-turn" ${combatants.length ? '' : 'disabled'}>Next turn</button><button class="ghost" data-action="reset-combat-tracker">Reset tracker</button></div><div class="active-turn-banner"><small>CURRENT TURN</small><strong>${active ? escapeHtml(active.name) : 'Not started'}</strong></div></article>${cards || `<article class="card full">${empty('No combatants yet. Add an enemy in the DM Workshop, or add the player ship here.')}</article>`}</div>`;
 }
 
 function renderSaves() {
@@ -610,6 +648,15 @@ contentEl.addEventListener('click', async event => {
     } else if (preset && confirm(`Install ${preset.name} on the player ship?`)) await action('dmApplyUpgradePreset',{presetId:id});
   }
   if (kind === 'delete-upgrade-preset' && confirm('Delete this saved preset? Installed upgrades will not be affected.')) await action('dmDeleteUpgradePreset',{presetId:id});
+  if (kind === 'toggle-player-combatant') await action('dmTogglePlayerCombatant',{include:button.dataset.include === 'true'});
+  if (kind === 'set-combat-initiative') {
+    const current = state.combatTracker?.initiatives?.[id] || 0;
+    const values = await modalFields('Set combat initiative', [{name:'initiative',label:'Initiative',type:'number',value:current}]);
+    if (values) await action('dmSetCombatantInitiative',{combatantId:id,initiative:Number(values.initiative)});
+  }
+  if (kind === 'set-active-combatant') await action('dmSetActiveCombatant',{combatantId:id});
+  if (kind === 'advance-combat-turn') await action('dmAdvanceCombatTurn');
+  if (kind === 'reset-combat-tracker' && confirm('Reset the round, active turn, and all initiative values?')) await action('dmResetCombatTracker');
   if (kind === 'add-enemy') { const enemy=await enemyEditor(); if(enemy) await action('dmAddEnemy',{enemy}); }
   if (kind === 'edit-enemy') { const enemy=state.enemies.find(e=>e.id===id); const update=await enemyEditor(enemy); if(update) await action('dmUpdateEnemy',{enemy:update}); }
   if (kind === 'remove-enemy' && confirm('Remove this enemy?')) await action('dmRemoveEnemy',{enemyId:id});

@@ -25,7 +25,7 @@ test('health endpoint reports HTTP plus SSE transport', async () => withServer(a
   assert.equal(response.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.transport, 'http+sse');
-  assert.equal(data.version, '6.9.2');
+  assert.equal(data.version, '6.10.0');
 }));
 
 test('Create command room returns immediately with a usable room and DM session', async () => withServer(async base => {
@@ -151,7 +151,7 @@ test('legacy saves gain finite reserves and new reserve fields survive save migr
   delete oldSave.ship.weapons[0].reserveAmmo;
   delete oldSave.ship.weapons[0].baseMaxReserveAmmo;
   const migrated = require('../server').migrateState(oldSave);
-  assert.equal(migrated.schemaVersion, 9);
+  assert.equal(migrated.schemaVersion, 10);
   assert.equal(migrated.ship.weapons[0].baseMaxReserveAmmo, migrated.ship.weapons[0].baseMaxAmmo * 3);
   assert.equal(migrated.ship.weapons[0].reserveAmmo, migrated.ship.weapons[0].baseMaxReserveAmmo);
   migrated.ship.upgrades.push({id:'reserve-upgrade',name:'Reserve Racks',hull:0,shields:0,toHit:0,damage:0,maxAmmo:0,reserveAmmo:4});
@@ -411,7 +411,7 @@ test('legacy saves migrate Hull, Shield, and upgrade AC defaults without data lo
   legacy.ship.upgrades.push({id:'old',name:'Old plating',hull:5,shields:4,toHit:1,damage:2,maxAmmo:1,reserveAmmo:3});
   legacy.upgradeLibrary.push({id:'old-preset',kind:'ship',name:'Old preset',hull:1,shields:2,toHit:3,damage:4,maxAmmo:5,reserveAmmo:6});
   const migrated = migrateState(JSON.parse(JSON.stringify(legacy)));
-  assert.equal(migrated.schemaVersion, 9);
+  assert.equal(migrated.schemaVersion, 10);
   assert.equal(migrated.ship.systems.find(system => system.name === 'Hull Structure').baseAc, 15);
   assert.equal(migrated.ship.shields.baseAc, 0);
   assert.equal(migrated.ship.upgrades[0].ac, 0);
@@ -437,8 +437,8 @@ test('full UI exposes Hull and Shield AC, Evasion rules, and upgrade AC fields',
   assert.match(app, /OFFLINE \(0 HP\)/);
   assert.match(app, /Evasive Action adds \+1 AC at speed 1–4 and \+2 AC at speed 5–8/);
   assert.match(app, /Armor Class bonus/);
-  assert.match(index, /Spelljammer Console v6\.9\.2/);
-  assert.match(worker, /spelljammer-v692-full-enemy-presets-hull-shield-ac/);
+  assert.match(index, /Spelljammer Console v6\.10\.0/);
+  assert.match(worker, /spelljammer-v6100-combat-tracker-compact-presets/);
 });
 
 test('every default player system owns an independent upgrade list', () => {
@@ -540,7 +540,7 @@ test('saves from the smaller v6.9 data model migrate into the corrected full bui
     },
     upgradeLibrary:[{id:'preset',type:'system',name:'Saved coils',maxSpeedBonus:2}], enemies:[], templates:[], orders:[], log:[]
   });
-  assert.equal(migrated.schemaVersion, 9);
+  assert.equal(migrated.schemaVersion, 10);
   assert.equal(migrated.ship.systems[0].upgrades[0].hp, 10);
   assert.equal(migrated.ship.systems[0].upgrades[0].ac, 2);
   assert.equal(migrated.ship.weapons[0].mount, 'All');
@@ -634,4 +634,65 @@ test('Enemy Presets UI exposes full reusable-template controls and autosave cove
   assert.match(app, /spelljammerAutosave/);
   assert.match(app, /state\.fullState/);
   assert.match(app, /enemies, templates, orders/);
+});
+
+test('DM-only combat tracker includes enemies, optionally adds the player ship, and advances initiative rounds', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({shipName:'Astral Wren',dmPin:'2468'})})).data;
+  const headers = {'content-type':'application/json','x-session-id':created.sessionId};
+  const act = (type, payload={}) => jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers,body:JSON.stringify({type,payload})});
+  let result = await act('dmAddEnemy',{enemy:{name:'Raider',ac:14,weapons:[{name:'Bombard',damage:'3d10',mount:'Front'}]}});
+  const raiderId = result.data.state.enemies[0].id;
+  result = await act('dmAddEnemy',{enemy:{name:'Dreadnought',ac:18,weapons:[{name:'Heavy Cannon',damage:'4d10',mount:'All'}]}});
+  const dreadnoughtId = result.data.state.enemies.find(enemy => enemy.name === 'Dreadnought').id;
+  await act('dmTogglePlayerCombatant',{include:true});
+  await act('dmSetCombatantInitiative',{combatantId:raiderId,initiative:12});
+  await act('dmSetCombatantInitiative',{combatantId:'player-ship',initiative:15});
+  await act('dmSetCombatantInitiative',{combatantId:dreadnoughtId,initiative:18});
+  result = await act('dmAdvanceCombatTurn');
+  assert.equal(result.data.state.combatTracker.activeCombatantId,dreadnoughtId);
+  result = await act('dmAdvanceCombatTurn');
+  assert.equal(result.data.state.combatTracker.activeCombatantId,'player-ship');
+  result = await act('dmAdvanceCombatTurn');
+  assert.equal(result.data.state.combatTracker.activeCombatantId,raiderId);
+  result = await act('dmAdvanceCombatTurn');
+  assert.equal(result.data.state.combatTracker.activeCombatantId,dreadnoughtId);
+  assert.equal(result.data.state.combatTracker.round,2);
+  const exported = await jsonFetch(`${base}/api/rooms/${created.code}/export`,{headers:{'x-session-id':created.sessionId}});
+  assert.equal(exported.data.combatTracker.includePlayerShip,true);
+  assert.equal(exported.data.combatTracker.initiatives['player-ship'],15);
+}));
+
+test('combat tracker is private to the DM and rejects crew changes', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const joined = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Crew',role:'captain'})})).data;
+  assert.equal(joined.state.combatTracker,undefined);
+  const denied = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':joined.sessionId},body:JSON.stringify({type:'dmTogglePlayerCombatant',payload:{include:true}})});
+  assert.equal(denied.response.status,400);
+  assert.match(denied.data.error,/DM access required/);
+}));
+
+test('combat tracker migration filters stale combatants and preserves valid state', () => {
+  const raw = defaultState('Migrated Tracker');
+  raw.enemies = [{name:'Valid Enemy'}];
+  const migratedOnce = migrateState(raw);
+  const enemyId = migratedOnce.enemies[0].id;
+  migratedOnce.combatTracker = {includePlayerShip:true,round:4,activeCombatantId:enemyId,initiatives:{[enemyId]:17,'player-ship':13,stale:99}};
+  const migrated = migrateState(migratedOnce);
+  assert.equal(migrated.combatTracker.round,4);
+  assert.equal(migrated.combatTracker.activeCombatantId,enemyId);
+  assert.equal(migrated.combatTracker.initiatives[enemyId],17);
+  assert.equal(migrated.combatTracker.initiatives['player-ship'],13);
+  assert.equal(migrated.combatTracker.initiatives.stale,undefined);
+});
+
+test('compact Enemy Presets and the DM Combat Tracker are present in the full UI', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../public/styles.css'), 'utf8');
+  for (const feature of ['Combat Tracker','DM ONLY','Add player ship','Every encounter enemy appears automatically','Set initiative','Next turn','one system per line']) assert.match(app,new RegExp(feature));
+  assert.match(app,/role === 'dm'.*combat/);
+  assert.match(app,/dmTogglePlayerCombatant/);
+  assert.match(app,/dmAdvanceCombatTurn/);
+  assert.match(css,/\.preset-system-line/);
+  assert.match(css,/\.combat-detail-line/);
+  assert.match(css,/\.active-combatant/);
 });

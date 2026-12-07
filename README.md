@@ -1,6 +1,6 @@
 # Spelljammer Multiplayer Console — Enemy Presets and Hull + Shield AC
 
-Version 6.9.2 keeps the complete restored multiplayer console and per-system player upgrades, restores the full Enemy Presets / Created Ships workflow, and calculates player-ship AC from independent Hull and Shield contributions.
+Version 6.10.0 keeps the complete restored multiplayer console and per-system player upgrades, restores the full Enemy Presets / Created Ships workflow, and calculates player-ship AC from independent Hull and Shield contributions.
 
 ## Enemy Presets / Created Ships
 
@@ -121,7 +121,7 @@ Create a room as the DM and share the site address plus the five-character room 
 2. Commit and push.
 3. Redeploy the Render service.
 4. Use `npm install` as the build command, `npm start` as the start command, and `/api/health` as the health check.
-5. Close any older installed PWA and reopen the deployment so cache version 6.9.2 activates.
+5. Close any older installed PWA and reopen the deployment so cache version 6.10.0 activates.
 
 ## Test
 
@@ -134,3 +134,10 @@ The suite covers room creation, SSE synchronization, authorization, combat, rese
 ## Persistence note
 
 Active rooms remain in server memory, so a server restart clears them. Download a save from **DM → Saves** before ending a session. Upgrade Library presets and Enemy Presets are part of that save and return when it is loaded into a new room.
+
+## Version 6.10.0 additions
+
+- **Compact Enemy Presets:** each preset system and weapon is displayed as a horizontal line, with its values and edit/remove controls on that same line. The layout wraps cleanly on phones.
+- **DM-only Combat Tracker:** encounter enemies appear automatically with exact Hull, Shields, AC, systems, weapons, ammunition, range, threat, and notes.
+- The DM can add or remove the player ship from the tracker, set initiative values, choose the active ship, advance turns and rounds, or reset the tracker.
+- Combat Tracker state is included in campaign downloads and DM autosaves, and is never included in crew-facing state.
