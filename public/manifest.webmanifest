@@ -5,6 +5,6 @@
   "display": "standalone",
   "background_color": "#060b10",
   "theme_color": "#060b10",
-  "description": "Full live multiplayer Spelljammer ship console with role stations and server-filtered Lookout intelligence",
+  "description": "Full live multiplayer Spelljammer ship console with player-side drones, role stations, and server-filtered Lookout intelligence",
   "icons": []
 }

@@ -1,4 +1,4 @@
-const CACHE = 'spelljammer-v6111-full-ui';
+const CACHE = 'spelljammer-v6120-player-drones';
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil((async()=>{for(const key of await caches.keys())if(key!==CACHE)await caches.delete(key);await self.clients.claim();})()));
 self.addEventListener('fetch', event => {

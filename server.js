@@ -52,7 +52,7 @@ function defaultSystems() {
 
 function defaultState(shipName = 'The Astral Wren') {
   return {
-    schemaVersion: 11,
+    schemaVersion: 12,
     ship: {
       name: text(shipName, 60) || 'The Astral Wren',
       shields: { current: 100, max: 100, baseAc: 0 },
@@ -67,8 +67,9 @@ function defaultState(shipName = 'The Astral Wren') {
     upgradeLibrary: [],
     pilot: { speed: 0, maneuver: 'Hold Course', heading: 'N', engagementSide: 'Front' },
     enemies: [],
+    drones: [],
     templates: [],
-    combatTracker: { includePlayerShip: false, round: 1, activeCombatantId: null, initiatives: {}, lastEnemyRoll: null },
+    combatTracker: { includePlayerShip: false, round: 1, activeCombatantId: null, initiatives: {}, lastEnemyRoll: null, lastDroneRoll: null },
     orders: [],
     log: [{ id: id('log'), at: new Date().toISOString(), text: 'Command room initialized.' }]
   };
@@ -324,6 +325,7 @@ function stateFor(room, session) {
       upgrades: state.ship.upgrades
     },
     enemies: isDm ? state.enemies : state.enemies.map(e => sanitizeEnemyForPlayer(e, session.role)),
+    drones: state.drones,
     templates: isDm ? state.templates : [],
     upgradeLibrary: isDm ? state.upgradeLibrary : [],
     orders: state.orders.filter(o => isDm || session.role === 'captain' || o.toSession === session.id || o.toRole === session.role),
@@ -378,6 +380,7 @@ function requireDm(session) {
 function combatantIds(state) {
   return [
     ...(state.combatTracker.includePlayerShip ? ['player-ship'] : []),
+    ...state.drones.map(drone => drone.id),
     ...state.enemies.map(enemy => enemy.id)
   ];
 }
@@ -528,6 +531,23 @@ function makeEnemy(raw = {}) {
   };
 }
 
+function normalizeDrone(raw = {}, existing) {
+  const max = Math.max(1, Math.floor(Number(raw.max ?? raw.maxHp ?? existing?.max ?? 30)));
+  const existingWeapons = new Map((existing?.weapons || []).map(weapon => [weapon.id, weapon]));
+  const weapons = Array.isArray(raw.weapons)
+    ? raw.weapons.map(weapon => normalizeWeapon(weapon, existingWeapons.get(weapon.id)))
+    : (existing?.weapons || []).map(weapon => normalizeWeapon(weapon, weapon));
+  return {
+    id: existing?.id || text(raw.id, 100) || id('drone'),
+    name: text(raw.name ?? existing?.name ?? 'Allied Drone', 60) || 'Allied Drone',
+    current: clamp(Math.floor(Number(raw.current ?? raw.hp ?? existing?.current ?? max)), 0, max),
+    max,
+    ac: clamp(Math.floor(Number(raw.ac ?? existing?.ac ?? 15)), 0, 99),
+    notes: text(raw.notes ?? existing?.notes ?? '', 500),
+    weapons
+  };
+}
+
 function normalizeTemplate(raw = {}, existing) {
   const source = raw.enemy || raw;
   const template = makeEnemy(source);
@@ -537,8 +557,10 @@ function normalizeTemplate(raw = {}, existing) {
   return template;
 }
 
-function normalizeCombatTracker(raw = {}, enemies = []) {
-  const validIds = new Set(['player-ship', ...enemies.map(enemy => enemy.id)]);
+function normalizeCombatTracker(raw = {}, enemies = [], drones = []) {
+  const validIds = new Set(['player-ship', ...enemies.map(enemy => enemy.id), ...drones.map(drone => drone.id)]);
+  const enemyIds = new Set(enemies.map(enemy => enemy.id));
+  const droneIds = new Set(drones.map(drone => drone.id));
   const initiatives = {};
   if (raw.initiatives && typeof raw.initiatives === 'object' && !Array.isArray(raw.initiatives)) {
     for (const [combatantId, value] of Object.entries(raw.initiatives)) {
@@ -553,15 +575,22 @@ function normalizeCombatTracker(raw = {}, enemies = []) {
   const lastEnemyRoll = raw.lastEnemyRoll && Array.isArray(raw.lastEnemyRoll.rolls) ? {
     at: text(raw.lastEnemyRoll.at, 40),
     rolls: raw.lastEnemyRoll.rolls
-      .filter(roll => validIds.has(String(roll.enemyId)) && String(roll.enemyId) !== 'player-ship')
+      .filter(roll => enemyIds.has(String(roll.enemyId)))
       .map(roll => ({ enemyId: String(roll.enemyId), name: text(roll.name, 60), total: clamp(Math.floor(Number(roll.total)), 1, 20) }))
+  } : null;
+  const lastDroneRoll = raw.lastDroneRoll && Array.isArray(raw.lastDroneRoll.rolls) ? {
+    at: text(raw.lastDroneRoll.at, 40),
+    rolls: raw.lastDroneRoll.rolls
+      .filter(roll => droneIds.has(String(roll.droneId)))
+      .map(roll => ({ droneId: String(roll.droneId), name: text(roll.name, 60), total: clamp(Math.floor(Number(roll.total)), 1, 20) }))
   } : null;
   return {
     includePlayerShip,
     round: Math.max(1, Math.floor(Number(raw.round) || 1)),
     activeCombatantId,
     initiatives,
-    lastEnemyRoll
+    lastEnemyRoll,
+    lastDroneRoll
   };
 }
 
@@ -598,8 +627,9 @@ function migrateState(raw, fallbackName) {
     };
     return enemy;
   }) : [];
+  fresh.drones = Array.isArray(raw.drones) ? raw.drones.slice(0, 100).map(drone => normalizeDrone(drone)) : [];
   fresh.templates = Array.isArray(raw.templates) ? raw.templates.slice(0, 100).map(template => normalizeTemplate(template)) : [];
-  fresh.combatTracker = normalizeCombatTracker(raw.combatTracker, fresh.enemies);
+  fresh.combatTracker = normalizeCombatTracker(raw.combatTracker, fresh.enemies, fresh.drones);
   fresh.orders = Array.isArray(raw.orders) ? raw.orders.slice(-200) : [];
   fresh.log = Array.isArray(raw.log) ? raw.log.slice(-300) : fresh.log;
   return fresh;
@@ -925,6 +955,17 @@ function handleAction(room, session, type, payload = {}) {
       log(room, `DM rolled enemy initiative${rolls.length === 1 ? '' : 's'}: ${rolls.map(roll => `${roll.name} ${roll.total}`).join(', ') || 'no enemies'}.`);
       break;
     }
+    case 'dmRollDroneInitiatives': {
+      requireDm(session);
+      const rolls = state.drones.map(drone => {
+        const total = crypto.randomInt(1, 21);
+        state.combatTracker.initiatives[drone.id] = total;
+        return { droneId: drone.id, name: drone.name, total };
+      });
+      state.combatTracker.lastDroneRoll = { at: new Date().toISOString(), rolls };
+      log(room, `DM rolled allied drone initiative${rolls.length === 1 ? '' : 's'}: ${rolls.map(roll => `${roll.name} ${roll.total}`).join(', ') || 'no drones'}.`);
+      break;
+    }
     case 'dmSetActiveCombatant': {
       requireDm(session);
       const combatantId = text(payload.combatantId, 100);
@@ -953,7 +994,51 @@ function handleAction(room, session, type, payload = {}) {
       state.combatTracker.activeCombatantId = null;
       state.combatTracker.initiatives = {};
       state.combatTracker.lastEnemyRoll = null;
+      state.combatTracker.lastDroneRoll = null;
       log(room, 'DM reset the combat tracker.');
+      break;
+    }
+    case 'dmAddDrone': {
+      requireDm(session);
+      const drone = normalizeDrone(payload.drone || {});
+      state.drones.push(drone);
+      log(room, `DM added allied drone ${drone.name}.`);
+      break;
+    }
+    case 'dmUpdateDrone': {
+      requireDm(session);
+      const drone = state.drones.find(item => item.id === payload.drone?.id);
+      if (!drone) throw new Error('Drone not found.');
+      Object.assign(drone, normalizeDrone(payload.drone || {}, drone));
+      log(room, `DM updated allied drone ${drone.name}.`);
+      break;
+    }
+    case 'dmRemoveDrone': {
+      requireDm(session);
+      const drone = state.drones.find(item => item.id === payload.droneId);
+      if (!drone) throw new Error('Drone not found.');
+      state.drones = state.drones.filter(item => item.id !== drone.id);
+      delete state.combatTracker.initiatives[drone.id];
+      if (state.combatTracker.activeCombatantId === drone.id) state.combatTracker.activeCombatantId = null;
+      if (state.combatTracker.lastDroneRoll) state.combatTracker.lastDroneRoll.rolls = state.combatTracker.lastDroneRoll.rolls.filter(roll => roll.droneId !== drone.id);
+      log(room, `DM removed allied drone ${drone.name}.`);
+      break;
+    }
+    case 'dmUpsertDroneWeapon': {
+      requireDm(session);
+      const drone = state.drones.find(item => item.id === payload.droneId);
+      if (!drone) throw new Error('Drone not found.');
+      const existing = drone.weapons.find(weapon => weapon.id === payload.weapon?.id);
+      const normalized = normalizeWeapon(payload.weapon || {}, existing);
+      if (existing) Object.assign(existing, normalized); else drone.weapons.push(normalized);
+      log(room, `DM updated ${drone.name} weapon ${normalized.name}.`);
+      break;
+    }
+    case 'dmRemoveDroneWeapon': {
+      requireDm(session);
+      const drone = state.drones.find(item => item.id === payload.droneId);
+      if (!drone) throw new Error('Drone not found.');
+      drone.weapons = drone.weapons.filter(weapon => weapon.id !== payload.weaponId);
       break;
     }
     case 'dmAddEnemy': {
@@ -1193,7 +1278,7 @@ function createServer() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
-       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.11.1' });
+       if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.12.0' });
 
       if (pathname === '/api/rooms' && req.method === 'POST') {
         const input = await body(req);

@@ -1,8 +1,8 @@
 {
   "name": "spelljammer-multiplayer-console",
-  "version": "6.11.1",
+  "version": "6.12.0",
   "private": true,
-  "description": "Full multiplayer Spelljammer console with redesigned navigation, selective Lookout intelligence, Enemy Presets, DM Combat Tracker, upgrades, saves, and Hull plus Shield AC",
+  "description": "Full multiplayer Spelljammer console with player-side drones, redesigned navigation, selective Lookout intelligence, Enemy Presets, DM Combat Tracker, upgrades, saves, and Hull plus Shield AC",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
