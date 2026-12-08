@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: spelljammer-console
+    name: spelljammer-multiplayer-console
     runtime: node
     plan: free
     buildCommand: npm install

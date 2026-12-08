@@ -1,37 +1,77 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#08131f"><title>Spelljammer Command Console</title>
-  <link rel="icon" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/icon-192.png">
-  <link rel="manifest" href="/manifest.json"><link rel="stylesheet" href="/styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#060b10">
+  <title>Spelljammer Command Console</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css?v=6131">
 </head>
 <body>
-<div id="toast" role="status" aria-live="polite"></div>
-<section id="lobby" class="lobby">
-  <div class="brand-lockup"><div class="brand-mark">✦</div><p class="eyebrow">ASTRAL OPERATIONS NETWORK</p><h1>Spelljammer<br>Command Console</h1><p>Coordinate the bridge, engineering, weapons, intelligence, allied drones, and DM encounter controls in one synchronized room.</p></div>
-  <div class="lobby-card">
-    <div class="status-line"><span id="networkDot" class="dot"></span><span id="networkText">Checking server…</span></div>
-    <label>Display name<input id="nameInput" maxlength="60" autocomplete="nickname" placeholder="Crew member"></label>
-    <button id="createRoom" class="primary">Create command room</button>
-    <div class="divider"><span>or join</span></div>
-    <label>Room code<input id="roomInput" maxlength="5" autocomplete="off" placeholder="ABCDE"></label>
-    <label>Starting role<select id="roleInput"><option>Captain</option><option>Pilot</option><option>Gunner</option><option>Engineer</option><option>Lookout</option><option>Spectator</option></select></label>
-    <button id="joinRoom">Join room</button><p id="lobbyError" class="error"></p>
-  </div>
-</section>
-<div id="app" class="app hidden">
-  <aside class="sidebar">
-    <div class="mini-brand"><span>✦</span><div><b>ASTRAL OPS</b><small id="version">v6.13.0</small></div></div>
-    <nav id="nav"></nav>
-    <div class="crew-chip"><span class="dot online"></span><div><small>ROOM</small><b id="roomLabel"></b><small id="identityLabel"></small></div></div>
-  </aside>
-  <main>
-    <header class="topbar"><button id="mobileMenu" class="icon">☰</button><div><p class="eyebrow" id="sectionKicker">COMMAND STATION</p><h2 id="sectionTitle">Overview</h2></div><div class="top-metrics"><span id="alertBadge" class="badge">GREEN</span><span>Round <b id="roundTop">1</b></span><button id="leaveRoom" class="ghost small">Leave</button></div></header>
-    <div id="content"></div>
+  <div class="void-grid" aria-hidden="true"></div>
+  <div id="network-pill" class="pill network-pill pending" aria-live="polite"><span></span><b>Checking server…</b></div>
+
+  <main id="lobby" class="lobby">
+    <section class="lobby-art" aria-labelledby="lobby-title">
+      <div class="brand-mark" aria-hidden="true">✦</div>
+      <p class="eyebrow">ASTRAL NAVIGATION NETWORK</p>
+      <h1 id="lobby-title">Command the void.<br><span>Together.</span></h1>
+      <p class="lede">A synchronized tactical bridge for every member of your Spelljammer crew.</p>
+      <div class="feature-strip"><span>Live rooms</span><span>Role stations</span><span>DM privacy</span><span>Campaign saves</span></div>
+    </section>
+
+    <section class="lobby-panel">
+      <div class="mode-switch" role="tablist" aria-label="Room access">
+        <button class="mode active" data-lobby-mode="join" type="button">Join crew</button>
+        <button class="mode" data-lobby-mode="create" type="button">Create room</button>
+      </div>
+      <div id="lobby-message" class="message hidden" role="alert"></div>
+
+      <form id="join-form" class="lobby-form">
+        <div class="form-heading"><p class="eyebrow">CREW ACCESS</p><h2>Board a command room</h2></div>
+        <label>Display name<input id="join-player-name" autocomplete="name" placeholder="Your crew name" required maxlength="50"></label>
+        <label>Room code<input id="join-code" class="code-input" autocomplete="off" autocapitalize="characters" placeholder="A7K9Q" required maxlength="5"></label>
+        <label>Station<select id="join-role"><option value="captain">Captain</option><option value="pilot">Pilot</option><option value="gunner">Gunner</option><option value="engineer">Engineer</option><option value="lookout">Lookout</option><option value="crew">Crew</option><option value="dm">DM (PIN required)</option></select></label>
+        <label id="join-pin-row" class="hidden">DM PIN<input id="join-dm-pin" inputmode="numeric" maxlength="4"></label>
+        <button id="join-room" class="primary wide" type="submit">Join command deck <span>→</span></button>
+      </form>
+
+      <form id="create-form" class="lobby-form hidden">
+        <div class="form-heading"><p class="eyebrow">DM ACCESS</p><h2>Open a new command room</h2></div>
+        <label>DM display name<input id="create-player-name" autocomplete="name" value="Dungeon Master" required maxlength="50"></label>
+        <label>Player ship<input id="create-ship-name" value="The Astral Wren" required maxlength="60"></label>
+        <label>Private DM PIN <span class="hint">4 digits</span><input id="create-dm-pin" inputmode="numeric" pattern="[0-9]{4}" value="1234" required maxlength="4"></label>
+        <button id="create-room" class="primary wide" type="submit">Create command room <span>✦</span></button>
+        <p class="form-note">Room creation uses HTTPS and reports a visible result without waiting for the live stream.</p>
+      </form>
+       <p class="version">Console v6.13.1 • Restored full build</p>
+    </section>
   </main>
-</div>
-<input id="loadFile" type="file" accept="application/json" hidden>
-<script src="/app.js" defer></script>
+
+  <main id="console" class="console hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand"><div class="brand-mark small">✦</div><div><strong>VOID DECK</strong><span>Spelljammer Console</span></div></div>
+      <p class="nav-section">STATION NAVIGATION</p>
+      <nav id="tabs" class="tabs" aria-label="Station tabs"></nav>
+       <div class="sidebar-foot"><span>FULL BUILD · v6.13.1</span><button id="leave-room" class="text-button" type="button">Leave command room</button></div>
+    </aside>
+
+    <section class="workspace">
+      <header class="command-bar topbar">
+        <button id="nav-toggle" class="icon-button menu" type="button" aria-label="Open station navigation">☰</button>
+        <div class="top-title"><p class="eyebrow">COMMAND ROOM</p><h2 id="ship-title">—</h2></div>
+        <div class="top-actions">
+          <div class="room-code"><small>ROOM</small><strong id="room-code">—</strong><button id="copy-code" class="ghost compact" type="button" aria-label="Copy room code">⧉</button></div>
+          <div class="identity"><small id="my-role">—</small><strong id="my-name">—</strong></div>
+        </div>
+      </header>
+      <section id="ship-summary" class="summary-grid"></section>
+      <div id="app-message" class="message hidden" role="status"></div>
+      <section id="tab-content" class="tab-content"></section>
+    </section>
+  </main>
+
+  <script src="/app.js?v=6131" defer></script>
 </body>
 </html>
