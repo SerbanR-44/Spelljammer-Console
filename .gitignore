@@ -1,3 +1,4 @@
 node_modules/
-*.zip
+*.log
 .DS_Store
+.env

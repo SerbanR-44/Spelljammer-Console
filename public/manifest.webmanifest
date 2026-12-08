@@ -3,7 +3,8 @@
   "short_name": "Spelljammer",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#081018",
-  "theme_color": "#081018",
+  "background_color": "#060b10",
+  "theme_color": "#060b10",
+  "description": "Full live multiplayer Spelljammer ship console with role stations and server-filtered Lookout intelligence",
   "icons": []
 }
