@@ -1,847 +1,107 @@
-'use strict';
+"use strict";
 
-const $ = selector => document.querySelector(selector);
-const lobby = $('#lobby');
-const consoleView = $('#console');
-const lobbyMessage = $('#lobby-message');
-const appMessage = $('#app-message');
-const networkPill = $('#network-pill');
-const tabsEl = $('#tabs');
-const contentEl = $('#tab-content');
-const SESSION_KEY = 'spelljammerSessionV6120';
-const LEGACY_SESSION_KEYS = ['spelljammerSessionV6111', 'spelljammerSessionV6103', 'spelljammerSessionV6102', 'spelljammerSessionV6100', 'spelljammerSessionV692', 'spelljammerSessionV691', 'spelljammerSessionV680', 'spelljammerSessionV670', 'spelljammerSessionV661', 'spelljammerSessionV641'];
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = (a,b) => b > 0 ? Math.max(0,Math.min(100,Math.round(a/b*100))) : 0;
+const n = (v,d=0) => Number.isFinite(Number(v)) ? Number(v) : d;
+const uid = p => `${p}_${Math.random().toString(36).slice(2,9)}`;
+const session = JSON.parse(localStorage.getItem("spelljammerSession") || "null") || {};
+let state = null, stream = null, page = "overview", renderLock = false;
 
-let session = null;
-let state = null;
-let stream = null;
-let activeTab = 'overview';
-let requestInFlight = false;
+const navAll = [
+  ["overview","◈","Command Overview"],["bridge","⌁","Bridge Orders"],["helm","⌖","Helm"],["gunnery","⌾","Gunnery"],
+  ["engineering","◇","Engineering"],["lookout","◉","Lookout"],["drones","◆","Allied Drones"],["combat","⚔","Combat Tracker"],
+  ["workshop","⚙","DM Workshop"],["enemy-presets","▤","Enemy Presets"],["drone-presets","▦","Drone Presets"],
+  ["upgrade-library","✦","Upgrade Library"],["saves","▣","Saves"],["log","≡","Campaign Log"]
+];
+const titles = Object.fromEntries(navAll.map(x=>[x[0],x[2]]));
+const rolePages = {Captain:["overview","bridge","drones","log"],Pilot:["overview","helm","drones","log"],Gunner:["overview","gunnery","drones","log"],Engineer:["overview","engineering","drones","log"],Lookout:["overview","lookout","drones","log"],Spectator:["overview","drones","log"]};
 
-const TAB_LABELS = {
-  overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', enemies: 'Enemies', drones: 'Drones', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
+function toast(msg,bad=false){const t=$("#toast");t.textContent=msg;t.style.borderColor=bad?"#a74352":"";t.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove("show"),3000)}
+async function api(url,options={}){const r=await fetch(url,{headers:{"Content-Type":"application/json",...(options.headers||{})},...options});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||`Request failed (${r.status})`);return j}
+function saveSession(){localStorage.setItem("spelljammerSession",JSON.stringify(session))}
+function backup(){if(state&&session.role==="DM")localStorage.setItem(`spelljammerBackup:${session.roomCode}`,JSON.stringify(state))}
+function setLobbyError(message=""){$("#lobbyError").textContent=message}
+
+async function checkHealth(){try{const h=await api("/api/health");$("#networkText").textContent=`Online · console ${h.version}`;$("#networkDot").classList.add("online")}catch{$("#networkText").textContent="Server offline";$("#networkDot").classList.remove("online")}}
+async function createRoom(){try{setLobbyError();const j=await api("/api/rooms",{method:"POST",body:JSON.stringify({name:$("#nameInput").value})});Object.assign(session,{...j,name:$("#nameInput").value||"Dungeon Master"});saveSession();enter(j.state)}catch(e){setLobbyError(e.message)}}
+async function joinRoom(){try{setLobbyError();const roomCode=$("#roomInput").value.trim().toUpperCase();const j=await api(`/api/rooms/${roomCode}/join`,{method:"POST",body:JSON.stringify({name:$("#nameInput").value,role:$("#roleInput").value})});Object.assign(session,{...j,name:$("#nameInput").value||"Crew Member"});saveSession();enter(j.state)}catch(e){setLobbyError(e.message)}}
+function enter(s){state=s;$("#lobby").classList.add("hidden");$("#app").classList.remove("hidden");$("#roomLabel").textContent=session.roomCode;$("#identityLabel").textContent=`${session.name} · ${session.role}`;connect();renderNav();render()}
+function leave(){if(stream)stream.close();localStorage.removeItem("spelljammerSession");location.reload()}
+function connect(){if(stream)stream.close();stream=new EventSource(`/api/rooms/${session.roomCode}/events?clientId=${encodeURIComponent(session.clientId)}`);stream.addEventListener("state",e=>{state=JSON.parse(e.data);session.role=state.members?.find(m=>m.name===session.name)?.role||session.role;backup();renderNav();render()});stream.onerror=()=>toast("Live link reconnecting…",true)}
+async function send(type,payload={}){try{const j=await api(`/api/rooms/${session.roomCode}/actions`,{method:"POST",body:JSON.stringify({clientId:session.clientId,type,payload})});state=j.state;backup();render();return true}catch(e){toast(e.message,true);return false}}
+
+function renderNav(){const allowed=session.role==="DM"?navAll.map(x=>x[0]):rolePages[session.role]||rolePages.Spectator;if(!allowed.includes(page))page="overview";$("#nav").innerHTML=navAll.filter(x=>allowed.includes(x[0])).map(([id,icon,label])=>`<button data-nav="${id}" class="${page===id?"active":""}"><span>${icon}</span>${label}</button>`).join("")}
+function render(){if(!state||renderLock)return;renderLock=true;$("#sectionTitle").textContent=titles[page];$("#sectionKicker").textContent=session.role==="DM"?"DUNGEON MASTER CONSOLE":`${session.role.toUpperCase()} STATION`;$("#roundTop").textContent=state.combat.round;$("#alertBadge").textContent=state.combat.alert;const fn=views[page]||views.overview;$("#content").innerHTML=fn();renderLock=false}
+function head(title,desc,actions=""){return `<div class="page-head"><div><h3>${esc(title)}</h3><p>${esc(desc)}</p></div><div class="actions">${actions}</div></div>`}
+function bar(value,max,red=false){return `<div class="progress ${red?"red":""}"><i style="width:${pct(value,max)}%"></i></div>`}
+function empty(text){return `<div class="empty">${esc(text)}</div>`}
+function metric(label,value){return `<div class="metric"><small>${esc(label)}</small><b>${esc(value)}</b></div>`}
+function promptText(label,def=""){const v=prompt(label,def);return v===null?null:v.trim()}
+function promptNum(label,def=""){const v=prompt(label,def);if(v===null)return null;const x=Number(v);if(!Number.isFinite(x)){toast("Enter a valid number.",true);return null}return x}
+function confirmDelete(label){return confirm(`Delete ${label}? This removes it from the current encounter.`)}
+function shipHull(){return [state.ship.hull??0,state.ship.maxHull??1]}
+function statusLabel(h,m){const p=pct(h,m);return p===100?"Pristine":p>=75?"Lightly Damaged":p>=50?"Damaged":p>=25?"Heavily Damaged":p>0?"Critical":"Destroyed"}
+function weaponCard(w,owner="ship"){return `<div class="weapon-line"><b>${esc(w.name)}</b><span>${esc(w.damage)} · +${n(w.toHit)} to hit · ${esc(w.mount||"")}</span><small class="muted">Magazine ${n(w.magazine)}/${n(w.magazineMax)} · Reserve ${n(w.reserve)}/${n(w.reserveMax)} · ${esc(w.status)}</small>${owner==="ship"?`<div class="actions"><button class="small" data-act="reload" data-id="${w.id}">Reload</button></div>`:""}</div>`}
+function systemCard(s,dm=false){const integrity=s.integrity??pct(s.hp,s.maxHp);return `<div class="system-line"><b>${esc(s.name)}</b>${bar(integrity,100,integrity<50)}<small>${dm?`${n(s.hp)}/${n(s.maxHp)} HP · `:""}${integrity}% · ${statusLabel(integrity,100)}</small></div>`}
+
+const views={
+overview(){const [h,m]=shipHull();return head(state.ship.name,"Live command summary shared by the crew.")+`<div class="grid"><section class="card span-8"><div class="card-head"><h4>Ship readiness</h4><span class="pill">${esc(state.combat.alert)} ALERT</span></div><div class="metrics">${metric("Hull",`${h}/${m}`)}${metric("Shields",`${state.ship.shields}/${state.ship.maxShields}`)}${metric("Armor Class",state.ship.ac??"—")}${metric("Repair supplies",state.ship.repairSupplies)}</div><h5>Systems</h5><div class="line-grid">${state.ship.systems.map(s=>systemCard(s,session.role==="DM")).join("")}</div></section><section class="card span-4"><h4>Encounter</h4><div class="metrics">${metric("Round",state.combat.round)}${metric("Enemies",state.enemies.length)}${metric("Allied drones",state.drones.length)}${metric("Crew online",state.members?.length||1)}</div><h5>Helm state</h5><dl class="kv"><dt>Heading</dt><dd>${esc(state.ship.helm.heading)}</dd><dt>Speed</dt><dd>${state.ship.helm.speed}</dd><dt>Maneuver</dt><dd>${esc(state.ship.helm.maneuver)}</dd><dt>Firing side</dt><dd>${esc(state.ship.helm.engagementSide)}</dd></dl></section><section class="card span-12"><h4>Recent activity</h4>${state.log.slice(-6).reverse().map(logLine).join("")}</section></div>`},
+bridge(){const orders=state.orders||[];return head("Captain’s Bridge","Issue private orders to a crew role and track acknowledgement.",`<button class="primary" data-act="new-order">Issue order</button>`)+`<section class="card"><div class="list">${orders.length?orders.slice().reverse().map(o=>`<div class="row"><div class="row-main"><b>${esc(o.priority)} · ${esc(o.type)} → ${esc(o.toRole||"Crew")}</b><small>${esc(o.instructions)} · ${esc(o.status)}</small></div><div class="actions">${o.status==="Issued"?`<button class="small" data-act="order-status" data-id="${o.id}" data-status="Acknowledged">Acknowledge</button>`:""}${o.status!=="Complete"?`<button class="small" data-act="order-status" data-id="${o.id}" data-status="Complete">Complete</button>`:""}</div></div>`).join(""):empty("No active orders.")}</div></section>`},
+helm(){const h=state.ship.helm;return head("Helm Control","Select heading, speed, maneuver, and the firing side presented to the enemy.")+`<section class="card"><div class="form-grid"><label>Heading<select id="heading"><option ${h.heading==="North"?"selected":""}>North</option><option ${h.heading==="East"?"selected":""}>East</option><option ${h.heading==="South"?"selected":""}>South</option><option ${h.heading==="West"?"selected":""}>West</option></select></label><label>Speed<select id="speed">${[0,1,2,3,4,5,6,7,8].map(x=>`<option ${h.speed===x?"selected":""}>${x}</option>`).join("")}</select></label><label>Maneuver<select id="maneuver"><option ${h.maneuver==="Hold Course"?"selected":""}>Hold Course</option><option ${h.maneuver==="Evasive Action"?"selected":""}>Evasive Action</option><option ${h.maneuver==="Hard Turn"?"selected":""}>Hard Turn</option><option ${h.maneuver==="Drift"?"selected":""}>Drift</option></select></label><label>Engagement side<select id="engagementSide"><option>Front</option><option ${h.engagementSide==="Port"?"selected":""}>Port</option><option ${h.engagementSide==="Starboard"?"selected":""}>Starboard</option></select></label></div><div class="actions" style="margin-top:16px"><button class="primary" data-act="apply-helm">Apply helm command</button></div><div class="notice">Evasive Action grants +1 AC at speed 1–4 and +2 AC at speed 5–8 while the Helm is operational. Helm integrity limits maximum speed.</div></section>`},
+gunnery(){return head("Gunnery","Select a ship target, fire a compatible weapon, enter your rolled damage, or reload from reserve ammunition.")+`<div class="grid"><section class="card span-5"><h4>Enemy targets</h4><div class="list">${state.enemies.length?state.enemies.map(e=>`<label class="row"><input type="radio" name="target" value="${e.id}" style="width:auto"><div class="row-main"><b>${esc(e.name)}</b><small>${esc(e.condition||"")}</small></div></label>`).join(""):empty("No enemy ships in the encounter.")}</div></section><section class="card span-7"><h4>Weapons</h4><div class="line-grid">${state.ship.weapons.map(w=>`${weaponCard(w)}<button class="small" data-act="fire" data-id="${w.id}">Fire weapon</button>`).join("")||empty("No weapons installed.")}</div></section></div>`},
+engineering(){return head("Engineering","Repair ship systems with supplies. Exact HP remains DM-only; crew sees integrity.")+`<div class="grid"><section class="card span-8"><div class="card-head"><h4>Ship systems</h4><span class="pill">${state.ship.repairSupplies} supplies</span></div><div class="line-grid">${state.ship.systems.map(s=>`${systemCard(s,session.role==="DM")}<button class="small" data-act="repair" data-id="${s.id}">Repair system</button>`).join("")}</div></section><section class="card span-4"><h4>Repair protocol</h4><p class="muted">One supply restores 10 HP, plus applicable ship and system repair upgrades. Total hull is the combined HP of all systems.</p></section></div>`},
+lookout(){return head("Lookout Intelligence","Only intelligence explicitly disclosed by the DM is visible. Weapon names are shown without weapon statistics.")+`<div class="grid">${state.enemies.length?state.enemies.map(e=>`<section class="card span-6"><div class="card-head"><h4>${esc(e.name)}</h4><span class="pill enemy">HOSTILE</span></div><div class="metrics">${metric("Hull",e.hullPercent==null?"CLASSIFIED":`${e.hullPercent}%`)}${metric("Shields",e.shieldPercent==null?"CLASSIFIED":`${e.shieldPercent}%`)}${metric("AC",e.ac==null?"CLASSIFIED":e.ac)}</div><h5>Systems</h5><div class="line-grid">${e.systems.map(s=>s.classified?`<div class="system-line"><b>${esc(s.name)}</b><span class="classified">CLASSIFIED</span></div>`:systemCard(s)).join("")}</div><h5>Weapons</h5>${e.weapons.length?`<div class="line-grid">${e.weapons.map(w=>`<div class="weapon-line"><b>${esc(w.name)}</b></div>`).join("")}</div>`:`<p class="classified">CLASSIFIED</p>`}</section>`).join(""):empty("No enemy contacts.")}</div>`},
+drones(){return head("Allied Drones","Player-side drones are synchronized to every station and tracked independently in combat.")+`<div class="grid">${state.drones.length?state.drones.map(d=>`<section class="card span-6"><div class="card-head"><h4>${esc(d.name)}</h4><span class="pill ally">ALLY</span></div><div class="metrics">${metric("HP",`${d.hp}/${d.maxHp}`)}${metric("AC",d.ac)}${metric("Initiative",d.initiative??"—")}</div>${bar(d.hp,d.maxHp,d.hp/d.maxHp<.5)}<p class="muted">${esc(d.notes||"No field notes.")}</p><h5>Weapons</h5><div class="line-grid">${d.weapons.map(w=>weaponCard(w,"drone")).join("")||empty("No drone weapons.")}</div></section>`).join(""):empty("No allied drones deployed.")}</div>`},
+combat(){const ordered=[{id:"player",name:state.ship.name,initiative:state.combat.playerInitiative,kind:"player"},...state.drones.map(x=>({...x,kind:"drone"})),...state.enemies.map(x=>({...x,kind:"enemy"}))].sort((a,b)=>(b.initiative??-999)-(a.initiative??-999));return head("DM Combat Tracker","Run initiative, deploy presets, manage allied drones, and remove enemy ships directly from the encounter.",`<button data-act="roll-enemies">Roll all enemies</button><button data-act="roll-drones">Roll all drones</button><button data-act="next-round">Next round</button>`)+`<section class="card" style="margin-bottom:16px"><div class="card-head"><h4>Quick deployment</h4><span class="pill">NEW v6.13</span></div><div class="form-grid"><label>Drone preset<select id="combatDronePreset"><option value="">Choose saved drone…</option>${state.dronePresets.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label><label>Optional deployed name<input id="combatDroneName" placeholder="Use preset name"></label></div><div class="actions" style="margin-top:12px"><button class="primary" data-act="deploy-drone-preset">Add preset to Combat Tracker</button></div></section><div class="combat-grid"><section class="combat-column"><div class="card-head"><h4>Player side</h4><span class="pill ally">${1+state.drones.length} units</span></div>${combatant(ordered.find(x=>x.kind==="player"))}${ordered.filter(x=>x.kind==="drone").map(combatant).join("")||empty("No allied drones deployed.")}</section><section class="combat-column enemy-side"><div class="card-head"><h4>Enemy side</h4><span class="pill enemy">${state.enemies.length} contacts</span></div>${ordered.filter(x=>x.kind==="enemy").map(combatant).join("")||empty("No enemy ships in combat.")}</section></div>`},
+workshop(){return head("DM Workshop","Manage the player ship, encounter enemies, drones, weapons, systems, disclosures, and upgrades.",`<button data-act="add-enemy">Add enemy ship</button><button data-act="add-drone">Add allied drone</button><button data-act="incoming-damage" class="danger">Apply incoming damage</button>`)+`<div class="grid"><section class="card span-12"><div class="card-head"><h4>Player ship</h4><span class="pill">AC ${state.ship.ac}</span></div><div class="metrics">${metric("Hull",`${state.ship.hull}/${state.ship.maxHull}`)}${metric("Shields",`${state.ship.shields}/${state.ship.maxShields}`)}${metric("Weapons",state.ship.weapons.length)}${metric("Systems",state.ship.systems.length)}</div><h5>Weapons</h5><div class="line-grid">${state.ship.weapons.map(w=>`${weaponCard(w,"dm")}<button class="small danger" data-act="delete-ship-weapon" data-id="${w.id}">Delete weapon</button>`).join("")}</div><div class="actions"><button class="small" data-act="add-ship-weapon">Add weapon</button></div></section>${state.enemies.map(enemyWorkshop).join("")||`<section class="card span-12">${empty("No enemy ships. Add one to begin an encounter.")}</section>`}<section class="card span-12"><h4>Allied drones</h4><div class="list">${state.drones.length?state.drones.map(d=>`<div class="row"><div class="row-main"><b>${esc(d.name)}</b><small>${d.hp}/${d.maxHp} HP · AC ${d.ac} · ${d.weapons.length} weapons</small></div><div class="actions"><button class="small" data-act="edit-drone" data-id="${d.id}">Edit stats</button><button class="small" data-act="save-drone-preset" data-id="${d.id}">Save preset</button><button class="small" data-act="add-drone-weapon" data-id="${d.id}">Add weapon</button><button class="small danger" data-act="delete-drone" data-id="${d.id}">Delete drone</button></div></div>`).join(""):empty("No allied drones.")}</div></section></div>`},
+"enemy-presets"(){return head("Enemy Presets","Save complete enemy ships and deploy additional copies without rebuilding their systems and weapons.")+`<section class="card"><div class="list">${state.enemyPresets.length?state.enemyPresets.map(p=>`<div class="row"><div class="row-main"><b>${esc(p.name)}</b><small>${p.payload.systems.length} systems · ${p.payload.weapons.length} weapons · ${p.payload.maxHull} hull</small></div><div class="actions"><button class="small primary" data-act="deploy-enemy-preset" data-id="${p.id}">Add to encounter</button><button class="small danger" data-act="delete-enemy-preset" data-id="${p.id}">Delete preset</button></div></div>`).join(""):empty("No enemy presets saved. Use Save preset from DM Workshop.")}</div></section>`},
+"drone-presets"(){return head("Drone Presets","Save reusable allied drones, deploy any number of copies to the Combat Tracker, or delete presets you no longer need.",`<button data-nav="combat">Open Combat Tracker</button>`)+`<section class="card"><div class="list">${state.dronePresets.length?state.dronePresets.map(p=>`<div class="row"><div class="row-main"><b>${esc(p.name)}</b><small>${p.payload.maxHp} HP · AC ${p.payload.ac} · ${p.payload.weapons.length} weapons</small></div><div class="actions"><button class="small primary" data-act="deploy-drone" data-id="${p.id}">Add to Combat Tracker</button><button class="small danger" data-act="delete-drone-preset" data-id="${p.id}">Delete preset</button></div></div>`).join(""):empty("No drone presets saved. Save any active drone from Combat Tracker or DM Workshop.")}</div></section>`},
+"upgrade-library"(){return head("Upgrade Library","Reusable ship, system, and weapon upgrade presets.")+`<section class="card"><div class="list">${state.upgradeLibrary.length?state.upgradeLibrary.map(u=>`<div class="row"><div class="row-main"><b>${esc(u.name)}</b><small>HP ${u.hp>=0?"+":""}${u.hp} · Shields +${u.shields} · AC +${u.ac} · Speed +${u.speed} · To Hit +${u.toHit} · Damage +${u.damage}</small></div><button class="small danger" data-act="delete-upgrade-preset" data-id="${u.id}">Delete</button></div>`).join(""):empty("No saved upgrade presets.")}</div></section>`},
+saves(){return head("Campaign Saves","Download the complete room state, restore a JSON save for all connected players, or use the DM browser backup.")+`<div class="grid"><section class="card span-6"><h4>Portable save</h4><p class="muted">Includes ships, drones, both preset libraries, upgrades, combat, orders, and log.</p><div class="actions"><button class="primary" data-act="save-file">Save campaign JSON</button><button data-act="load-file">Load campaign JSON</button></div></section><section class="card span-6"><h4>Local recovery</h4><p class="muted">A backup is updated after every synchronized state change in this DM browser.</p><div class="actions"><button data-act="restore-backup">Restore local backup</button><button class="danger" data-act="new-campaign">New campaign</button></div></section></div>`},
+log(){return head("Campaign Log","A synchronized record of combat, repair, movement, deployment, and encounter changes.")+`<section class="card">${state.log.slice().reverse().map(logLine).join("")}</section>`}
 };
 
-const TAB_ICONS = { overview:'◈', bridge:'⌁', pilot:'⌖', gunner:'⊹', engineer:'⬡', lookout:'◉', enemies:'◆', drones:'✣', combat:'⚔', workshop:'⚙', library:'◇', templates:'▦', saves:'⇩', log:'≡' };
+function logLine(l){return `<div class="log-entry"><time>${new Date(l.at).toLocaleString()}</time>${esc(l.text)}</div>`}
+function combatant(x){if(!x)return "";const active=state.combat.activeId===x.id;const isEnemy=x.kind==="enemy",isDrone=x.kind==="drone";const detail=x.kind==="player"?`Hull ${state.ship.hull}/${state.ship.maxHull} · AC ${state.ship.ac}`:`${x.hp??x.hull}/${x.maxHp??x.maxHull} HP · AC ${x.ac}`;return `<div class="combatant ${active?"active":""}"><div class="title"><div><strong>${esc(x.name)}</strong> <span class="pill ${isEnemy?"enemy":isDrone?"ally":""}">${esc(x.kind)}</span><small class="muted" style="display:block">${esc(detail)}</small></div><input class="initiative" data-init="${x.id}" type="number" value="${x.initiative??""}" placeholder="Init"></div>${x.systems?`<div class="line-grid">${x.systems.map(s=>systemCard(s,true)).join("")}</div>`:""}<div class="actions"><button class="small" data-act="active-turn" data-id="${x.id}">${active?"Active turn":"Set active"}</button>${isEnemy?`<button class="small" data-act="edit-enemy" data-id="${x.id}">Edit stats</button><button class="small" data-act="save-enemy-preset" data-id="${x.id}">Save preset</button><button class="small danger" data-act="delete-enemy" data-id="${x.id}">Delete enemy ship</button>`:""}${isDrone?`<button class="small" data-act="edit-drone" data-id="${x.id}">Edit stats</button><button class="small" data-act="save-drone-preset" data-id="${x.id}">Save drone preset</button><button class="small danger" data-act="delete-drone" data-id="${x.id}">Delete drone</button>`:""}</div></div>`}
+function enemyWorkshop(e){return `<section class="card span-12"><div class="card-head"><div><h4>${esc(e.name)}</h4><span class="pill enemy">ENEMY SHIP</span></div><div class="actions"><button class="small" data-act="edit-enemy" data-id="${e.id}">Edit stats</button><button class="small" data-act="save-enemy-preset" data-id="${e.id}">Save preset</button><button class="small danger" data-act="delete-enemy" data-id="${e.id}">Delete enemy ship</button></div></div><div class="metrics">${metric("Hull",`${e.hull}/${e.maxHull}`)}${metric("Shields",`${e.shields}/${e.maxShields}`)}${metric("AC",e.ac)}${metric("Initiative",e.initiative??"—")}</div><h5>Lookout disclosures</h5><div class="check-row">${["hull","shields","ac","weapons"].map(f=>`<label><input type="checkbox" data-reveal="${f}" data-enemy="${e.id}" ${e.reveals[f]?"checked":""}>${f}</label>`).join("")}</div><h5>Systems</h5><div class="line-grid">${e.systems.map(s=>`<div>${systemCard(s,true)}<label class="tiny"><input type="checkbox" data-reveal-system="${s.id}" data-enemy="${e.id}" ${e.reveals.systems.includes(s.id)?"checked":""} style="width:auto"> Reveal to Lookout</label></div>`).join("")}</div><h5>Weapons</h5><div class="line-grid">${e.weapons.map(w=>weaponCard(w,"enemy")).join("")||empty("No enemy weapons.")}</div><div class="actions"><button class="small" data-act="add-enemy-system" data-id="${e.id}">Add system</button><button class="small" data-act="add-enemy-weapon" data-id="${e.id}">Add weapon</button></div></section>`}
 
-const TAB_DESCRIPTIONS = {
-  overview: 'Live ship status, crew presence, weapons, and your assigned orders.',
-  bridge: 'Issue private orders and coordinate the crew.',
-  pilot: 'Set heading, speed, maneuver, and the firing side presented to the enemy.',
-  gunner: 'Choose a target, check firing solutions, and operate the weapons.',
-  engineer: 'Monitor system integrity and spend supplies on repairs.',
-  lookout: 'Review only the Hull, Shields, AC, systems, and weapon names the DM has disclosed.',
-  enemies: 'Review vessels in the encounter and select a target.',
-    drones: 'View the allied drones supporting the player crew, including HP, AC, and weapons.',
-  combat: 'DM-only initiative order and exact combatant details.',
-  workshop: 'DM-only controls for ships, systems, weapons, ammunition, and upgrades.',
-  library: 'Reusable system, weapon, and ship-wide upgrade presets.',
-  templates: 'Reusable enemy ships with compact system and weapon rows.',
-  saves: 'Download, restore, or reset the campaign state.',
-  log: 'Recent synchronized actions from across the command room.'
-};
+function collectWeapon(){const name=promptText("Weapon name");if(name===null)return null;const damage=promptText("Damage dice (for example 3d10+2)","1d10");if(damage===null)return null;const toHit=promptNum("To Hit bonus (blank values never auto-fill)","");if(toHit===null)return null;const mount=promptText("Mount: Front, Port, Starboard, or Turret","Front");if(mount===null)return null;const magazineMax=promptNum("Magazine capacity","");if(magazineMax===null)return null;const reserveMax=promptNum("Reserve ammunition capacity","");if(reserveMax===null)return null;return{name,damage,toHit,mount,magazineMax,magazine:magazineMax,reserveMax,reserve:reserveMax}}
 
-const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
-const signed = n => Number(n) >= 0 ? `+${Number(n)}` : String(Number(n));
-const pct = n => Math.max(0, Math.min(100, Number(n) || 0));
-const statusClass = value => /destroy|critical|heavy/i.test(value) ? 'bad' : /pristine|operational/i.test(value) ? 'good' : '';
+async function handleAction(a,el){const id=el.dataset.id;switch(a){
+case"apply-helm":return send("setHelm",{heading:$("#heading").value,speed:n($("#speed").value),maneuver:$("#maneuver").value,engagementSide:$("#engagementSide").value});
+case"reload":return send("reloadWeapon",{weaponId:id});
+case"fire":{const target=$("input[name=target]:checked")?.value;if(!target)return toast("Select an enemy target first.",true);const damage=promptNum("Enter rolled damage","");if(damage===null)return;return send("fireWeapon",{enemyId:target,weaponId:id,damage})}
+case"repair":return send("repairSystem",{systemId:id});
+case"new-order":{const toRole=promptText("Assign to role (Pilot, Gunner, Engineer, Lookout)","Pilot");if(toRole===null)return;const priority=promptText("Priority","Normal");const orderType=promptText("Order type","General");const instructions=promptText("Instructions");if(instructions===null)return;return send("sendOrder",{toRole,priority,orderType,instructions})}
+case"order-status":return send("updateOrder",{orderId:id,status:el.dataset.status});
+case"add-enemy":{const name=promptText("Enemy ship name","Enemy Ship");if(name===null)return;const maxHull=promptNum("Maximum hull","");if(maxHull===null)return;const maxShields=promptNum("Maximum shields","");if(maxShields===null)return;const ac=promptNum("Armor Class","");if(ac===null)return;return send("addEnemy",{enemy:{name,maxHull,hull:maxHull,maxShields,shields:maxShields,ac}})}
+case"edit-enemy":{const e=state.enemies.find(x=>x.id===id);if(!e)return;const name=promptText("Enemy ship name",e.name);if(name===null)return;const hull=promptNum("Current hull",e.hull);if(hull===null)return;const maxHull=promptNum("Maximum hull",e.maxHull);if(maxHull===null)return;const shields=promptNum("Current shields",e.shields);if(shields===null)return;const maxShields=promptNum("Maximum shields",e.maxShields);if(maxShields===null)return;const ac=promptNum("Armor Class",e.ac);if(ac===null)return;return send("editEnemy",{enemy:{id,name,hull,maxHull,shields,maxShields,ac}})}
+case"delete-enemy":{const e=state.enemies.find(x=>x.id===id);if(e&&confirmDelete(e.name))return send("removeEnemy",{enemyId:id});return}
+case"save-enemy-preset":{const e=state.enemies.find(x=>x.id===id);const name=promptText("Preset name",e?.name||"");if(name===null)return;return send("saveEnemyPreset",{enemyId:id,name})}
+case"deploy-enemy-preset":return send("addEnemyPreset",{presetId:id});
+case"delete-enemy-preset":if(confirm("Delete this enemy preset? Existing encounter ships are not affected."))return send("deleteEnemyPreset",{presetId:id});return;
+case"add-enemy-system":{const name=promptText("System name");if(name===null)return;const maxHp=promptNum("System maximum HP","");if(maxHp===null)return;return send("addEnemySystem",{enemyId:id,system:{name,maxHp,hp:maxHp}})}
+case"add-enemy-weapon":{const w=collectWeapon();if(w)return send("addEnemyWeapon",{enemyId:id,weapon:w});return}
+case"add-drone":{const name=promptText("Drone name","Allied Drone");if(name===null)return;const maxHp=promptNum("Maximum HP","");if(maxHp===null)return;const ac=promptNum("Armor Class","");if(ac===null)return;const notes=promptText("Notes","");return send("addDrone",{drone:{name,maxHp,hp:maxHp,ac,notes}})}
+case"edit-drone":{const d=state.drones.find(x=>x.id===id);if(!d)return;const name=promptText("Drone name",d.name);if(name===null)return;const hp=promptNum("Current HP",d.hp);if(hp===null)return;const maxHp=promptNum("Maximum HP",d.maxHp);if(maxHp===null)return;const ac=promptNum("Armor Class",d.ac);if(ac===null)return;const notes=promptText("Notes",d.notes||"");if(notes===null)return;return send("editDrone",{drone:{id,name,hp,maxHp,ac,notes}})}
+case"delete-drone":{const d=state.drones.find(x=>x.id===id);if(d&&confirmDelete(d.name))return send("removeDrone",{droneId:id});return}
+case"save-drone-preset":{const d=state.drones.find(x=>x.id===id);const name=promptText("Drone preset name",d?.name||"");if(name===null)return;return send("saveDronePreset",{droneId:id,name})}
+case"deploy-drone":return send("addDronePreset",{presetId:id});
+case"deploy-drone-preset":{const presetId=$("#combatDronePreset").value;if(!presetId)return toast("Choose a saved drone preset.",true);return send("addDronePreset",{presetId,name:$("#combatDroneName").value.trim()})}
+case"delete-drone-preset":if(confirm("Delete this drone preset? Active drones already in combat are not affected."))return send("deleteDronePreset",{presetId:id});return;
+case"add-drone-weapon":{const w=collectWeapon();if(w)return send("addDroneWeapon",{droneId:id,weapon:w});return}
+case"roll-enemies":return send("rollEnemyInitiatives");case"roll-drones":return send("rollDroneInitiatives");case"next-round":return send("nextRound");case"active-turn":return send("setActiveTurn",{targetId:id});
+case"incoming-damage":{const amount=promptNum("Incoming damage","");if(amount===null)return;const bypassShields=confirm("Bypass shields? OK = yes, Cancel = no.");return send("incomingDamage",{amount,bypassShields})}
+case"add-ship-weapon":{const w=collectWeapon();if(w)return send("addShipWeapon",{weapon:w});return}case"delete-ship-weapon":if(confirm("Delete this weapon?"))return send("removeShipWeapon",{weaponId:id});return;
+case"delete-upgrade-preset":if(confirm("Delete this upgrade preset?"))return send("deleteUpgradePreset",{upgradeId:id});return;
+case"save-file":{const data=JSON.stringify(state,null,2),blob=new Blob([data],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=`spelljammer-${session.roomCode}-${new Date().toISOString().slice(0,10)}.json`;a.click();URL.revokeObjectURL(url);return}
+case"load-file":return $("#loadFile").click();case"restore-backup":{const b=localStorage.getItem(`spelljammerBackup:${session.roomCode}`);if(!b)return toast("No local backup found.",true);if(confirm("Restore the latest local backup for everyone?"))return send("replaceState",{state:JSON.parse(b)})}case"new-campaign":if(confirm("Reset the entire room? Download a save first. This cannot be undone."))return send("resetState");return;
+}}
 
-function setNetwork(mode, label) {
-  networkPill.className = `pill ${mode}`;
-  networkPill.querySelector('b').textContent = label;
-}
-
-function showMessage(element, message, type = '') {
-  element.textContent = message;
-  element.className = `message ${type}`.trim();
-  clearTimeout(element._timer);
-  element._timer = setTimeout(() => element.classList.add('hidden'), type === 'error' ? 10000 : 5000);
-}
-
-function clearMessage(element) {
-  element.className = 'message hidden';
-  element.textContent = '';
-}
-
-async function api(path, options = {}) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeout || 12000);
-  const headers = { ...(options.headers || {}) };
-  if (session?.sessionId) headers['X-Session-ID'] = session.sessionId;
-  if (options.body && typeof options.body !== 'string') {
-    headers['Content-Type'] = 'application/json';
-    options.body = JSON.stringify(options.body);
-  }
-  try {
-    const response = await fetch(path, { ...options, headers, signal: controller.signal, cache: 'no-store' });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
-    return data;
-  } catch (error) {
-    if (error.name === 'AbortError') throw new Error('The server did not respond in time. Confirm it is running, then try again.');
-    throw error;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-async function healthCheck() {
-  setNetwork('pending', 'Checking server…');
-  try {
-    const result = await api('/api/health', { timeout: 6000 });
-    setNetwork('online', `Online · ${result.transport}`);
-    return true;
-  } catch (error) {
-    setNetwork('offline', 'Server offline');
-    showMessage(lobbyMessage, error.message, 'error');
-    return false;
-  }
-}
-
-function storeSession() {
-  if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  else localStorage.removeItem(SESSION_KEY);
-  for (const key of LEGACY_SESSION_KEYS) localStorage.removeItem(key);
-}
-
-function enterConsole(newState) {
-  state = newState;
-  lobby.classList.add('hidden');
-  consoleView.classList.remove('hidden');
-  clearMessage(lobbyMessage);
-  render();
-  connectStream();
-}
-
-function leaveRoom(message = '') {
-  if (stream) stream.close();
-  stream = null;
-  session = null;
-  state = null;
-  storeSession();
-  consoleView.classList.add('hidden');
-  lobby.classList.remove('hidden');
-  if (message) showMessage(lobbyMessage, message, 'error');
-  healthCheck();
-}
-
-function connectStream() {
-  if (!session) return;
-  if (stream) stream.close();
-  setNetwork('pending', 'Connecting live sync…');
-  stream = new EventSource(`/api/rooms/${encodeURIComponent(session.code)}/events?sessionId=${encodeURIComponent(session.sessionId)}`);
-  stream.addEventListener('state', event => {
-    state = JSON.parse(event.data);
-    setNetwork('online', 'Live sync online');
-    if (state.me.role === 'dm' && state.fullState) {
-      localStorage.setItem(`spelljammerAutosave:${session.code}`, JSON.stringify({ savedAt: new Date().toISOString(), state: state.fullState }));
-    }
-    render();
-  });
-  stream.onerror = () => setNetwork('pending', 'Reconnecting live sync…');
-}
-
-function availableTabs(role) {
-  const result = ['overview'];
-  if (['captain','dm'].includes(role)) result.push('bridge');
-  if (['pilot','captain','dm'].includes(role)) result.push('pilot');
-  if (['gunner','dm'].includes(role)) result.push('gunner');
-  if (['engineer','dm'].includes(role)) result.push('engineer');
-  if (['lookout','dm'].includes(role)) result.push('lookout');
-  result.push('enemies');
-  result.push('drones');
-  if (role === 'dm') result.push('combat','workshop','library','templates','saves');
-  result.push('log');
-  return result;
-}
-
-function render() {
-  if (!state) return;
-  $('#ship-title').textContent = state.ship.name;
-  $('#room-code').textContent = state.room.code;
-  $('#my-role').textContent = state.me.role.toUpperCase();
-  $('#my-name').textContent = state.me.name;
-  renderSummary();
-  const tabKeys = availableTabs(state.me.role);
-  if (!tabKeys.includes(activeTab)) activeTab = 'overview';
-  tabsEl.innerHTML = tabKeys.map(key => `<button type="button" data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-selected="${activeTab === key}"><span class="nav-icon" aria-hidden="true">${TAB_ICONS[key] || '•'}</span><span>${TAB_LABELS[key]}</span></button>`).join('');
-  contentEl.innerHTML = `<header class="tab-header"><div><p class="eyebrow">${escapeHtml(state.me.role)} station</p><h2>${escapeHtml(TAB_LABELS[activeTab])}</h2></div><p>${escapeHtml(TAB_DESCRIPTIONS[activeTab] || '')}</p></header>${renderTab(activeTab)}`;
-}
-
-function renderSummary() {
-  const speed = state.pilot.speed;
-  const side = state.pilot.engagementSide;
-  $('#ship-summary').innerHTML = [
-    metric('HULL INTEGRITY', `${state.ship.hullPercent}%`, state.ship.hullPercent),
-    metric('SHIELDS', `${state.ship.shieldPercent}%`, state.ship.shieldPercent),
-    `<div class="metric"><small>ARMOR CLASS</small><strong>${state.ship.ac.total}</strong><div class="subtle">Hull ${state.ship.ac.hullActive ? signed(state.ship.ac.hullContribution) : 'OFFLINE'} · Shield ${state.ship.ac.shieldActive ? signed(state.ship.ac.shieldContribution) : 'OFFLINE'} · Ship ${signed(state.ship.ac.shipUpgrades)} · Evasion ${signed(state.ship.ac.evasion)}</div></div>`,
-    metric('HELM', `Speed ${speed} / ${state.pilot.maxSpeed}`, state.pilot.maxSpeed ? (speed/state.pilot.maxSpeed)*100 : 0),
-    `<div class="metric"><small>FIRING SIDE</small><strong>${escapeHtml(side)}</strong><div class="subtle">${escapeHtml(state.pilot.heading)} · ${escapeHtml(state.pilot.maneuver)}</div></div>`
-  ].join('');
-}
-
-function metric(label, value, percent) {
-  return `<div class="metric"><small>${label}</small><strong>${escapeHtml(value)}</strong><div class="bar"><i style="width:${pct(percent)}%"></i></div></div>`;
-}
-
-function armorClassCard(title = 'Player-ship Armor Class') {
-  const ac = state.ship.ac;
-  return `<article class="card"><h3>${escapeHtml(title)}</h3><div class="row"><strong class="ac-total">AC ${ac.total}</strong><span class="tag">Hull + Shield</span></div><p class="subtle">Hull: base ${signed(ac.hullBase)} + upgrades ${signed(ac.hullUpgrades)} = ${ac.hullActive ? signed(ac.hullContribution) : 'OFFLINE (0 HP)'}</p><p class="subtle">Shield: base ${signed(ac.shieldBase)} + upgrades ${signed(ac.shieldUpgrades)} = ${ac.shieldActive ? signed(ac.shieldContribution) : 'OFFLINE (0 HP)'}</p><p class="subtle">Ship-wide ${signed(ac.shipUpgrades)} · Evasive Action ${signed(ac.evasion)}</p></article>`;
-}
-
-function renderTab(tab) {
-  const renderers = { overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, enemies: renderEnemies, drones: renderDrones, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
-  return (renderers[tab] || renderOverview)();
-}
-
-function renderOverview() {
-  const crew = state.players.map(p => `<div class="list-item"><div class="row"><strong>${escapeHtml(p.name)}</strong><span class="tag ${p.connected ? 'good' : ''}">${escapeHtml(p.role)} · ${p.connected ? 'online' : 'offline'}</span></div>${state.me.id === p.id && state.me.role !== 'dm' ? `<button class="compact ghost" data-action="change-role">Change my role</button>` : ''}</div>`).join('');
-  const systems = state.ship.systems.map(systemCard).join('');
-  const weapons = state.ship.weapons.map(w => `<div class="list-item"><div class="row"><strong>${escapeHtml(w.name)}</strong><span class="tag ${w.canFire ? 'good' : 'bad'}">${escapeHtml(w.mount)}</span></div><div class="subtle">${escapeHtml(w.effectiveDamage)} · To Hit ${signed(w.attackModifier)} (base ${signed(w.toHit)}) · Damage bonus ${signed(w.damageBonus)}</div><div class="subtle">Magazine ${w.ammo}/${w.maxAmmo} · Reserve ${w.reserveAmmo}/${w.maxReserveAmmo} · Controls ${w.controlPercent}%</div></div>`).join('');
-  return `<div class="content-grid">
-    ${armorClassCard()}
-    <article class="card wide"><h3>Ship systems <span class="tag">Players see percentages</span></h3><div class="system-grid">${systems}</div></article>
-    <article class="card"><h3>Crew link</h3><div class="list">${crew || empty('No crew connected.')}</div></article>
-    <article class="card wide"><h3>Weapons</h3><div class="system-grid">${weapons || empty('No weapons installed.')}</div></article>
-    <article class="card"><h3>Orders assigned to you</h3>${renderOrders(false)}</article>
-  </div>`;
-}
-
-function systemCard(system, buttons = '') {
-  const exact = system.current !== undefined ? `${system.current}/${system.max} HP · ` : '';
-  const upgrades = (system.upgrades || []).map(upgrade => `<span class="tag">${escapeHtml(upgrade.name)}</span>`).join(' ');
-  return `<div class="system"><div class="row"><h4>${escapeHtml(system.name)}</h4><span class="tag ${statusClass(system.condition)}">${escapeHtml(system.condition)}</span></div><div class="bar"><i style="width:${pct(system.percent)}%"></i></div><div class="subtle">${exact}${system.percent}% integrity</div>${upgrades ? `<div class="actions system-upgrade-tags">${upgrades}</div>` : ''}${buttons}</div>`;
-}
-
-function renderOrders(allCaptain) {
-  const orders = state.orders.filter(o => allCaptain || o.toSession === state.me.id || o.toRole === state.me.role || state.me.role === 'dm');
-  if (!orders.length) return empty('No active orders.');
-  return `<div class="list">${orders.slice().reverse().map(o => `<div class="list-item"><div class="row"><strong>${escapeHtml(o.orderType)}</strong><span class="tag">${escapeHtml(o.priority)} · ${escapeHtml(o.status)}</span></div><div>${escapeHtml(o.text)}</div><div class="actions">${o.status === 'Issued' ? `<button class="compact" data-action="order-status" data-id="${o.id}" data-status="Acknowledged">Acknowledge</button>` : ''}${o.status !== 'Completed' ? `<button class="compact" data-action="order-status" data-id="${o.id}" data-status="Completed">Complete</button>` : ''}</div></div>`).join('')}</div>`;
-}
-
-function renderBridge() {
-  const recipients = state.players.filter(p => p.role !== 'dm' && p.id !== state.me.id);
-  return `<div class="content-grid">
-    <form id="order-form" class="card wide"><h3>Issue private crew order</h3><div class="field-grid">
-      <label>Crew member<select name="toSession"><option value="">Choose…</option>${recipients.map(p => `<option value="${p.id}">${escapeHtml(p.name)} · ${escapeHtml(p.role)}</option>`).join('')}</select></label>
-      <label>Or role<select name="toRole"><option value="">Choose…</option>${state.roles.map(r => `<option value="${r}">${escapeHtml(r)}</option>`).join('')}</select></label>
-      <label>Priority<select name="priority"><option>Normal</option><option>High</option><option>Critical</option></select></label>
-      <label>Order type<input name="orderType" value="Maneuver"></label>
-    </div><label>Instructions<textarea name="text" rows="3" required placeholder="Bring us about to port and prepare the ballistae."></textarea></label><button type="submit">Transmit order</button></form>
-    <article class="card"><h3>Helm snapshot</h3><div class="list-item"><strong>${escapeHtml(state.pilot.heading)} · Speed ${state.pilot.speed}</strong><span class="subtle">${escapeHtml(state.pilot.maneuver)} · ${escapeHtml(state.pilot.engagementSide)} side</span></div></article>
-    <article class="card full"><h3>Order board</h3>${renderOrders(true)}</article>
-  </div>`;
-}
-
-function renderPilot() {
-  const speeds = Array.from({length: state.pilot.maxSpeed + 1}, (_, i) => i);
-  return `<div class="content-grid">${armorClassCard('Helm Armor Class effect')}<form id="pilot-form" class="card wide"><h3>Pilot station</h3><div class="field-grid">
-    <label>Heading<select name="heading">${['N','NE','E','SE','S','SW','W','NW'].map(v => option(v, state.pilot.heading)).join('')}</select></label>
-    <label>Speed<select name="speed">${speeds.map(v => option(v, state.pilot.speed)).join('')}</select></label>
-    <label>Maneuver<select name="maneuver">${['Hold Course','Standard Turn','Hard Turn','Evasive Action','Ram'].map(v => option(v, state.pilot.maneuver)).join('')}</select></label>
-    <label>Presented firing side<select name="engagementSide">${['Front','Port','Starboard'].map(v => option(v, state.pilot.engagementSide)).join('')}</select></label>
-  </div><button type="submit">Apply helm settings</button></form>
-  <article class="card"><h3>Helm restrictions</h3><p class="subtle">Maximum speed changes with Helm integrity: 100% → 8, 75% → 6, 50% → 4, 25% → 2, destroyed → 0.</p><p class="subtle">Evasive Action adds +1 AC at speed 1–4 and +2 AC at speed 5–8. Speed 0, another maneuver, or a destroyed Helm adds no Evasion AC.</p><strong>Current maximum: ${state.pilot.maxSpeed}</strong></article>
-  <article class="card full"><h3>Weapons affected by flight profile</h3><div class="system-grid">${state.ship.weapons.map(w => `<div class="system"><strong>${escapeHtml(w.name)}</strong><div class="subtle">To Hit ${signed(w.attackModifier)} · ${escapeHtml(w.effectiveDamage)} · ${escapeHtml(w.mount)}</div><div class="subtle">Base ${signed(w.bonusBreakdown.baseToHit)} · Pilot ${signed(w.bonusBreakdown.pilotToHit)} · Ship ${signed(w.bonusBreakdown.shipToHit)} · Weapon Controls ${signed(w.bonusBreakdown.systemToHit)} · Upgrades ${signed(w.bonusBreakdown.weaponToHit)}</div></div>`).join('')}</div></article></div>`;
-}
-
-function renderGunner() {
-  const enemies = state.enemies;
-  const target = enemies.find(e => e.id === state.me.targetId);
-  const weapons = state.ship.weapons;
-  return `<div class="content-grid">
-    <article class="card wide"><h3>Target board <span class="tag">System hit is random</span></h3><div class="system-grid">${enemies.map(e => `<div class="system enemy-card ${state.me.targetId === e.id ? 'targeted' : ''}"><div class="row"><strong>${escapeHtml(e.name)}</strong><span class="tag ${statusClass(e.condition)}">${escapeHtml(e.condition)}</span></div><div class="subtle">Range ${escapeHtml(e.range)} · Threat ${escapeHtml(e.threat)}</div><button class="compact" data-action="select-target" data-id="${e.id}">${state.me.targetId === e.id ? 'Selected' : 'Select target'}</button></div>`).join('') || empty('The DM has not added enemies.')}</div></article>
-    <article class="card"><h3>Selected target</h3>${target ? `<strong>${escapeHtml(target.name)}</strong><p class="subtle">${escapeHtml(target.condition)} · exact enemy HP remains hidden.</p>` : empty('Select an enemy ship.')}</article>
-    <article class="card full"><h3>Weapon controls</h3><div class="system-grid">${weapons.map(w => `<div class="system"><div class="row"><strong>${escapeHtml(w.name)}</strong><span class="tag ${w.canFire ? 'good' : 'bad'}">${escapeHtml(w.mount)}</span></div><div class="subtle">${escapeHtml(w.effectiveDamage)} · To Hit ${signed(w.attackModifier)} · Damage bonus ${signed(w.damageBonus)}</div><div class="subtle">To Hit: Base ${signed(w.bonusBreakdown.baseToHit)} + Pilot ${signed(w.bonusBreakdown.pilotToHit)} + Ship ${signed(w.bonusBreakdown.shipToHit)} + Controls ${signed(w.bonusBreakdown.systemToHit)} + Upgrades ${signed(w.bonusBreakdown.weaponToHit)}</div><div class="subtle">Damage: Ship ${signed(w.bonusBreakdown.shipDamage)} + Controls ${signed(w.bonusBreakdown.systemDamage)} + Weapon ${signed(w.bonusBreakdown.weaponDamage)}</div><div class="subtle">Magazine ${w.ammo}/${w.maxAmmo} · Reserve ${w.reserveAmmo}/${w.maxReserveAmmo} · Controls ${w.controlPercent}%</div><div class="actions"><button data-action="fire" data-id="${w.id}" ${!target || !w.canFire || (w.mount !== 'All' && w.mount !== state.pilot.engagementSide) ? 'disabled' : ''}>Fire</button><button class="ghost" data-action="reload" data-id="${w.id}" ${!w.canReload ? 'disabled' : ''}>Reload from reserve</button></div>${w.reserveAmmo <= 0 ? `<p class="warning subtle">Reserve empty — the DM must add ammunition before this weapon can reload.</p>` : ''}${w.mount !== 'All' && w.mount !== state.pilot.engagementSide ? `<p class="warning subtle">Blocked: ship presents the ${escapeHtml(state.pilot.engagementSide)} side.</p>` : ''}</div>`).join('') || empty('No weapons installed.')}</div></article>
-  </div>`;
-}
-
-function renderEngineer() {
-  return `<div class="content-grid">
-    <article class="card full"><h3>Ship systems <span class="tag">Visible panel</span></h3><div class="system-grid">${state.ship.systems.map(s => systemCard(s, `<button data-action="repair-system" data-id="${s.id}" ${s.percent >= 100 || state.ship.repairSupplies < 1 ? 'disabled' : ''}>Repair system · 1 supply</button>`)).join('')}</div></article>
-    <article class="card"><h3>Damage control</h3><strong>${state.ship.repairSupplies} repair supplies</strong><p class="subtle">Repair Hull spends 1 supply and restores up to 10 HP across the most damaged systems.</p><button data-action="repair-hull" ${state.ship.hullPercent >= 100 || state.ship.repairSupplies < 1 ? 'disabled' : ''}>Repair Hull · +10 HP</button></article>
-    <article class="card wide"><h3>Assigned orders</h3>${renderOrders(false)}</article>
-  </div>`;
-}
-
-function lookoutField(label, disclosed, value) {
-  return `<div class="intel-metric"><small>${escapeHtml(label)}</small>${disclosed ? `<strong>${escapeHtml(value)}</strong><span>DM-disclosed intelligence</span>` : `<div class="classified">CLASSIFIED</div>`}</div>`;
-}
-
-function lookoutView(enemy) {
-  const reveals = enemy.reveals || {};
-  if (state.me.role !== 'dm') return enemy;
-  const systems = enemy.systems || [];
-  const revealedSystemIds = new Set(Array.isArray(reveals.systems) ? reveals.systems : []);
-  const hullCurrent = systems.reduce((sum, system) => sum + Number(system.current || 0), 0);
-  const hullMax = systems.reduce((sum, system) => sum + Number(system.max || 0), 0);
-  return {
-    ...enemy,
-    hullPercent: percentageNumber(hullCurrent, hullMax),
-    shieldPercent: percentageNumber(enemy.shields?.current || 0, enemy.shields?.max || 0),
-    systems: systems.filter(system => revealedSystemIds.has(system.id)).map(system => ({ id: system.id, name: system.name, percent: percentageNumber(system.current, system.max) })),
-    hasClassifiedSystems: revealedSystemIds.size < systems.length,
-    weapons: reveals.weapons ? (enemy.weapons || []).map(weapon => ({ name: weapon.name })) : 'CLASSIFIED'
-  };
-}
-
-function percentageNumber(current, maximum) {
-  return Number(maximum) > 0 ? Math.round((Number(current) / Number(maximum)) * 100) : 0;
-}
-
-function renderLookout() {
-  const contacts = state.enemies.map(rawEnemy => {
-    const enemy = lookoutView(rawEnemy);
-    const reveals = enemy.reveals || {};
-    const systems = Array.isArray(enemy.systems) ? enemy.systems : [];
-    return `<section class="lookout-contact"><div class="contact-head"><div><p class="eyebrow">LIVE CONTACT</p><h3>${escapeHtml(enemy.name)}</h3></div><span class="tag">SERVER FILTERED</span></div><div class="intel-grid">${lookoutField('HULL', reveals.hull, `${enemy.hullPercent}%`)}${lookoutField('SHIELDS', reveals.shields, `${enemy.shieldPercent}%`)}${lookoutField('ARMOR CLASS', reveals.ac, enemy.ac)}</div><div class="contact-columns"><div><h4>Ship systems</h4><div class="intel-lines">${systems.map(system => `<div class="intel-line"><strong>${escapeHtml(system.name)}</strong><span>${system.percent}%</span></div>`).join('')}${enemy.hasClassifiedSystems ? '<div class="classified">UNDISCLOSED SYSTEMS</div>' : ''}${!systems.length && !enemy.hasClassifiedSystems ? '<div class="privacy-note clear"><span>✓</span><div><strong>No systems installed</strong><small>This contact has no system records.</small></div></div>' : ''}</div></div><div><h4>Weapon names / types</h4>${lookoutWeapons(enemy.weapons)}<p class="privacy-caption">Damage, To Hit, mount/arc, ammunition, reserve, range, status, upgrades, and all other weapon statistics are withheld by the server.</p></div></div></section>`;
-  }).join('');
-  return `<div class="content-grid"><article class="card full intel-shell"><div class="section-heading"><div><p class="eyebrow">LOOKOUT STATION</p><h3>Enemy intelligence</h3><p class="subtle">Hull, Shields, AC, and individual systems appear only when the DM reveals them. Weapons are always names/types only.</p></div><span class="tag good">SELECTIVE DISCLOSURE</span></div><div class="lookout-grid">${contacts || empty('No enemy contacts have been added.')}</div></article></div>`;
-}
-
-function lookoutWeapons(weapons) {
-  if (weapons === 'CLASSIFIED') return `<div class="privacy-note"><span aria-hidden="true">◈</span><div><strong>Weapon profile classified</strong><small>The DM has not disclosed this contact's weapon names.</small></div></div>`;
-  if (!Array.isArray(weapons) || !weapons.length) return `<div class="privacy-note clear"><span aria-hidden="true">✓</span><div><strong>No weapons identified</strong><small>Disclosure is active, but this contact has no weapons.</small></div></div>`;
-  return `<div class="weapon-chips" aria-label="Identified weapons">${weapons.map(weapon => `<span class="weapon-chip">${escapeHtml(weapon.name)}</span>`).join('')}</div>`;
-}
-
-function renderEnemies() {
-  const lookout = state.me.role === 'lookout';
-  return `<div class="content-grid"><article class="card full"><h3>Enemy ships</h3>${lookout ? `<p class="subtle">Enemy statistics are hidden at the Lookout station. Open Lookout to review disclosed weapon names.</p>` : ''}<div class="system-grid">${state.enemies.map(enemy => `<div class="system enemy-card ${state.me.targetId === enemy.id ? 'targeted' : ''}"><div class="row"><strong>${escapeHtml(enemy.name)}</strong>${lookout ? '<span class="tag">Contact</span>' : `<span class="tag ${statusClass(enemy.condition || 'Pristine')}">${escapeHtml(enemy.condition || `${enemy.systems?.reduce((n,s)=>n+s.current,0)}/${enemy.systems?.reduce((n,s)=>n+s.max,0)} HP`)}</span>`}</div>${lookout ? '' : `<div class="subtle">Range ${escapeHtml(enemy.range)} · Threat ${escapeHtml(enemy.threat)}</div>`}${state.me.role !== 'dm' ? `<button class="compact" data-action="select-target" data-id="${enemy.id}">${state.me.targetId === enemy.id ? 'Target selected' : 'Select target'}</button>` : `<div class="actions"><button class="compact" data-action="edit-enemy" data-id="${enemy.id}">Edit</button><button class="compact ghost" data-action="save-template" data-id="${enemy.id}">Save template</button><button class="compact danger" data-action="remove-enemy" data-id="${enemy.id}">Remove</button></div>`}</div>`).join('') || empty('No enemy ships in this encounter.')}</div></article></div>`;
-}
-
-function renderDrones() {
-  const isDm = state.me.role === 'dm';
-  const cards = (state.drones || []).map(drone => {
-    const integrity = percentageNumber(drone.current, drone.max);
-    const droneCondition = drone.current <= 0 ? 'Destroyed' : integrity < 25 ? 'Critical' : integrity < 50 ? 'Heavily Damaged' : integrity < 100 ? 'Damaged' : 'Operational';
-    const weapons = (drone.weapons || []).map(weapon => `<div class="combat-detail-line"><strong>${escapeHtml(weapon.name)}</strong><span>${escapeHtml(weapon.damage)} · To Hit ${signed(weapon.toHit || 0)}</span><span>${escapeHtml(weapon.mount)} · Mag ${weapon.ammo}/${weapon.baseMaxAmmo} · Reserve ${weapon.reserveAmmo}/${weapon.baseMaxReserveAmmo}</span>${isDm ? `<div class="actions"><button class="compact" data-action="edit-drone-weapon" data-drone="${drone.id}" data-id="${weapon.id}">Edit</button><button class="compact danger" data-action="remove-drone-weapon" data-drone="${drone.id}" data-id="${weapon.id}">Remove</button></div>` : ''}</div>`).join('');
-    return `<article class="card full drone-card"><div class="combat-card-header"><div><p class="eyebrow">PLAYER SIDE · ALLIED DRONE</p><h3>${escapeHtml(drone.name)}</h3></div><div class="actions"><span class="tag ${statusClass(droneCondition)}">${escapeHtml(droneCondition)}</span>${isDm ? `<button class="compact" data-action="edit-drone" data-id="${drone.id}">Edit stats</button><button class="compact" data-action="drone-weapon" data-id="${drone.id}">Add weapon</button><button class="compact danger" data-action="remove-drone" data-id="${drone.id}">Remove drone</button>` : ''}</div></div><div class="combat-stats"><span><b>HP</b> ${drone.current}/${drone.max}</span><span><b>AC</b> ${drone.ac}</span><span><b>Weapons</b> ${drone.weapons?.length || 0}</span></div><div class="bar"><i style="width:${pct(integrity)}%"></i></div>${drone.notes ? `<p class="subtle">${escapeHtml(drone.notes)}</p>` : ''}<details open><summary>Weapons · ${drone.weapons?.length || 0}</summary><div class="combat-detail-lines">${weapons || empty('No weapons installed on this drone.')}</div></details></article>`;
-  }).join('');
-  return `<div class="content-grid"><article class="card full"><div class="section-heading"><div><p class="eyebrow">PLAYER-SIDE SUPPORT</p><h3>Allied drones</h3><p class="subtle">Drones are visible to every crew member and automatically join the DM Combat Tracker with their own initiative, HP, AC, and weapons.</p></div>${isDm ? '<button data-action="add-drone">Add allied drone</button>' : '<span class="tag good">CREW ASSETS</span>'}</div></article>${cards || `<article class="card full">${empty(isDm ? 'No allied drones yet. Add one to support the player crew.' : 'The crew has no allied drones in this encounter.')}</article>`}</div>`;
-}
-
-function systemBonusText(upgrade = {}) {
-  const fields = [
-    ['hp', 'Max HP'], ['repair', 'Repair'], ['ac', 'AC'], ['maxSpeed', 'Max speed'],
-    ['toHit', 'To Hit'], ['damage', 'Damage'], ['maxAmmo', 'Magazine'],
-    ['reserveAmmo', 'Reserve'], ['shields', 'Shields']
-  ];
-  const active = fields.filter(([key]) => Number(upgrade[key] || 0) !== 0).map(([key, label]) => `${label} ${signed(upgrade[key])}`);
-  return active.length ? active.join(' · ') : 'No numeric bonus';
-}
-
-function renderWorkshop() {
-  const exactSystems = state.ship.systems.map(s => {
-    const installed = (s.upgrades || []).map(upgrade => `<div class="list-item upgrade-entry"><div class="row"><strong>${escapeHtml(upgrade.name)}</strong><span class="tag">${escapeHtml(systemBonusText(upgrade))}</span></div><div class="actions"><button class="compact ghost" data-action="save-system-upgrade-preset" data-id="${upgrade.id}" data-system="${s.id}">Save to library</button><button class="compact danger" data-action="remove-system-upgrade" data-id="${upgrade.id}" data-system="${s.id}">Delete upgrade</button></div></div>`).join('');
-    const controls = `<div class="list system-upgrades">${installed || empty('No system-specific upgrades installed.')}</div><p class="subtle">Base max ${s.baseMax} HP · Effective max ${s.max} HP · ${escapeHtml(systemBonusText(s.upgrade))}</p><div class="actions"><button class="compact" data-action="edit-system" data-id="${s.id}">Edit</button><button class="compact" data-action="add-system-upgrade" data-id="${s.id}">Add system upgrade</button><button class="compact ghost" data-action="open-upgrade-library">Choose saved upgrade</button><button class="compact danger" data-action="remove-system" data-id="${s.id}">Remove</button></div>`;
-    return systemCard(s, controls);
-  }).join('');
-  const weapons = state.ship.weapons.map(w => {
-    const installed = (w.upgrades || []).map(upgrade => `<div class="list-item upgrade-entry"><div class="row"><strong>${escapeHtml(upgrade.name)}</strong><span class="tag">To Hit ${signed(upgrade.toHit)} · Damage ${signed(upgrade.damage)}</span></div><div class="actions"><button class="compact ghost" data-action="save-weapon-upgrade-preset" data-id="${upgrade.id}" data-weapon="${w.id}">Save to library</button><button class="compact danger" data-action="remove-weapon-upgrade" data-id="${upgrade.id}" data-weapon="${w.id}">Delete upgrade</button></div></div>`).join('');
-    return `<div class="list-item"><div class="row"><strong>${escapeHtml(w.name)}</strong><span class="tag">${escapeHtml(w.mount)}</span></div><div class="subtle">Base ${escapeHtml(w.damage)} · Base To Hit ${signed(w.toHit)} · Magazine ${w.ammo}/${w.maxAmmo} (${w.baseMaxAmmo} base) · Reserve ${w.reserveAmmo}/${w.maxReserveAmmo} (${w.baseMaxReserveAmmo} base)</div><div class="subtle"><b>This weapon only:</b> Upgrade To Hit ${signed(w.upgrade?.toHit || 0)} · Damage ${signed(w.upgrade?.damage || 0)} · Effective totals: To Hit ${signed(w.attackModifier)}, Damage ${signed(w.damageBonus)}</div><div class="list weapon-upgrades">${installed || empty('No individual upgrades installed.')}</div><div class="actions"><button class="compact" data-action="edit-weapon" data-id="${w.id}">Edit weapon & ammo</button><button class="compact" data-action="add-weapon-upgrade" data-id="${w.id}">Add weapon upgrade</button><button class="compact ghost" data-action="open-upgrade-library">Choose saved upgrade</button><button class="compact danger" data-action="remove-weapon" data-id="${w.id}">Remove weapon</button></div></div>`;
-  }).join('');
-  const upgrades = state.ship.upgrades.map(u => `<div class="list-item"><strong>${escapeHtml(u.name)}</strong><div class="subtle">Hull ${signed(u.hull)} · Shields ${signed(u.shields)} · AC ${signed(u.ac || 0)} · To Hit ${signed(u.toHit)} · Damage ${signed(u.damage)} · Magazine ${signed(u.maxAmmo)} · Reserve ${signed(u.reserveAmmo)}</div><div class="actions"><button class="compact ghost" data-action="save-ship-upgrade-preset" data-id="${u.id}">Save to library</button><button class="compact danger" data-action="remove-upgrade" data-id="${u.id}">Remove</button></div></div>`).join('');
-  const enemies = state.enemies.map(renderDmEnemy).join('');
-  return `<div class="content-grid">
-    <article class="card"><h3>Incoming damage</h3><div class="actions"><button data-action="incoming-damage">Apply random-system damage</button></div><p class="subtle">Shields absorb damage first unless bypassed. Destroyed systems are excluded.</p></article>
-    <article class="card"><h3>Resources</h3><p class="subtle">Shields ${state.ship.shields.current}/${state.ship.shields.max} · Supplies ${state.ship.repairSupplies}</p><button data-action="edit-resources">Edit resources</button></article>
-    <article class="card"><h3>Hull & Shield AC</h3><p><strong>AC ${state.ship.ac.total}</strong></p><p class="subtle">Hull ${state.ship.ac.hullActive ? `${signed(state.ship.ac.hullBase)} base + ${signed(state.ship.ac.hullUpgrades)} upgrades` : 'OFFLINE at 0 HP'} · Shield ${state.ship.ac.shieldActive ? `${signed(state.ship.ac.shieldBase)} base + ${signed(state.ship.ac.shieldUpgrades)} upgrades` : 'OFFLINE at 0 HP'} · Ship ${signed(state.ship.ac.shipUpgrades)} · Evasion ${signed(state.ship.ac.evasion)}</p><button data-action="edit-hull-ac">Set Hull and Shield base AC</button></article>
-    <article class="card"><h3>Add enemy</h3><button data-action="add-enemy">Create enemy ship</button></article>
-    <article class="card"><h3>Add allied drone</h3><p class="subtle">Player-side unit with independent HP, AC, weapons, and initiative.</p><button data-action="add-drone">Create player drone</button></article>
-    <article class="card full"><h3>Player systems <button class="compact" data-action="add-system">Add system</button></h3><div class="system-grid">${exactSystems}</div></article>
-    <article class="card wide"><h3>Player weapons <button class="compact" data-action="add-weapon">Add weapon</button></h3><p class="subtle">Add named upgrades to a weapon, remove them independently, or save them for reuse.</p><div class="list">${weapons || empty('No weapons.')}</div></article>
-    <article class="card"><h3>Player upgrades <button class="compact" data-action="add-upgrade">Add upgrade</button></h3><div class="list">${upgrades || empty('No upgrades.')}</div></article>
-    <article class="card full"><h3>Enemy workshop</h3><div class="list">${enemies || empty('Add an enemy to manage its systems and disclosures.')}</div></article>
-  </div>`;
-}
-
-function renderUpgradeLibrary() {
-  const presets = state.upgradeLibrary || [];
-  const systemPresets = presets.filter(preset => preset.kind === 'system');
-  const weaponPresets = presets.filter(preset => preset.kind === 'weapon');
-  const shipPresets = presets.filter(preset => preset.kind === 'ship');
-  const systemCards = systemPresets.map(preset => `<div class="system"><div class="row"><strong>${escapeHtml(preset.name)}</strong><span class="tag">System</span></div><p class="subtle">${escapeHtml(systemBonusText(preset))}</p><div class="actions"><button data-action="apply-upgrade-preset" data-id="${preset.id}">Install on system</button><button class="danger" data-action="delete-upgrade-preset" data-id="${preset.id}">Delete preset</button></div></div>`).join('');
-  const weaponCards = weaponPresets.map(preset => `<div class="system"><div class="row"><strong>${escapeHtml(preset.name)}</strong><span class="tag">Weapon</span></div><p class="subtle">To Hit ${signed(preset.toHit)} · Damage ${signed(preset.damage)}</p><div class="actions"><button data-action="apply-upgrade-preset" data-id="${preset.id}">Install on weapon</button><button class="danger" data-action="delete-upgrade-preset" data-id="${preset.id}">Delete preset</button></div></div>`).join('');
-  const shipCards = shipPresets.map(preset => `<div class="system"><div class="row"><strong>${escapeHtml(preset.name)}</strong><span class="tag">Ship-wide</span></div><p class="subtle">Hull ${signed(preset.hull)} · Shields ${signed(preset.shields)} · AC ${signed(preset.ac || 0)} · To Hit ${signed(preset.toHit)} · Damage ${signed(preset.damage)} · Magazine ${signed(preset.maxAmmo)} · Reserve ${signed(preset.reserveAmmo)}</p><div class="actions"><button data-action="apply-upgrade-preset" data-id="${preset.id}">Install on ship</button><button class="danger" data-action="delete-upgrade-preset" data-id="${preset.id}">Delete preset</button></div></div>`).join('');
-  return `<div class="content-grid">
-    <article class="card full"><h3>Upgrade Library <span class="tag">DM presets</span></h3><p class="subtle">Saved presets remain available when you start a new encounter and are included in downloaded save files.</p><div class="actions"><button data-action="create-system-preset">Create system preset</button><button data-action="create-weapon-preset">Create weapon preset</button><button data-action="create-ship-preset">Create ship preset</button></div></article>
-    <article class="card full"><h3>System upgrade presets</h3><div class="system-grid">${systemCards || empty('No saved system upgrades. Save one from the Workshop or create a preset here.')}</div></article>
-    <article class="card wide"><h3>Weapon upgrade presets</h3><div class="system-grid">${weaponCards || empty('No saved weapon upgrades. Save one from the Workshop or create a preset here.')}</div></article>
-    <article class="card"><h3>Ship upgrade presets</h3><div class="system-grid">${shipCards || empty('No saved ship upgrades.')}</div></article>
-  </div>`;
-}
-
-function renderDmEnemy(enemy) {
-  const hull = enemy.systems.reduce((n,s)=>n+s.current,0), maxHull=enemy.systems.reduce((n,s)=>n+s.max,0);
-  const reveals = enemy.reveals || {};
-  return `<div class="list-item"><div class="row"><strong>${escapeHtml(enemy.name)}</strong><span class="tag">Hull ${hull}/${maxHull} · Shields ${enemy.shields.current}/${enemy.shields.max}</span></div>
-  <div class="actions"><button class="compact" data-action="edit-enemy" data-id="${enemy.id}">Stats</button><button class="compact" data-action="enemy-system" data-id="${enemy.id}">Add system</button><button class="compact" data-action="enemy-weapon" data-id="${enemy.id}">Add weapon</button><button class="compact ghost" data-action="save-template" data-id="${enemy.id}">Save as preset</button></div>
-  <div class="disclosure-panel"><p class="subtle"><strong>Lookout disclosure.</strong> Hull and Shields leave the server as percentages; revealed systems leave as name + percentage; weapons leave as names/types only.</p><div class="disclosure-grid"><label class="disclosure-toggle"><input type="checkbox" data-reveal="hull" data-enemy="${enemy.id}" ${reveals.hull?'checked':''}><span><strong>Hull %</strong><small>Percentage only</small></span></label><label class="disclosure-toggle"><input type="checkbox" data-reveal="shields" data-enemy="${enemy.id}" ${reveals.shields?'checked':''}><span><strong>Shield %</strong><small>Percentage only</small></span></label><label class="disclosure-toggle"><input type="checkbox" data-reveal="ac" data-enemy="${enemy.id}" ${reveals.ac?'checked':''}><span><strong>Armor Class</strong><small>Current AC only</small></span></label><label class="disclosure-toggle"><input type="checkbox" data-reveal="weapons" data-enemy="${enemy.id}" ${reveals.weapons?'checked':''}><span><strong>Weapon names</strong><small>Names/types only</small></span></label></div></div>
-  <div class="system-grid">${enemy.systems.map(s => systemCard({...s,percent:Math.round(s.current/s.max*100),condition:s.current<=0?'Destroyed':s.current<s.max*.5?'Heavily Damaged':s.current<s.max?'Damaged':'Pristine'}, `<label class="disclosure-toggle compact-toggle"><input type="checkbox" data-reveal-system="${s.id}" data-enemy="${enemy.id}" ${(reveals.systems || []).includes(s.id)?'checked':''}><span><strong>Show system %</strong><small>Name and integrity percentage only</small></span></label><div class="actions"><button class="compact" data-action="edit-enemy-system" data-enemy="${enemy.id}" data-id="${s.id}">Edit</button><button class="compact danger" data-action="remove-enemy-system" data-enemy="${enemy.id}" data-id="${s.id}">Remove</button></div>`)).join('')}</div>
-  <div class="list">${enemy.weapons.map(w=>`<div class="list-item"><span>${escapeHtml(w.name)} · ${escapeHtml(w.damage)} · To Hit ${signed(w.toHit || 0)} · ${escapeHtml(w.mount)}</span><div class="actions"><button class="compact" data-action="edit-enemy-weapon" data-enemy="${enemy.id}" data-id="${w.id}">Edit</button><button class="compact danger" data-action="remove-enemy-weapon" data-enemy="${enemy.id}" data-id="${w.id}">Remove</button></div></div>`).join('')}</div></div>`;
-}
-
-function renderTemplates() {
-  const cards = state.templates.map(template => {
-    const hull = (template.systems || []).reduce((total, system) => total + Number(system.current || 0), 0);
-    const maxHull = (template.systems || []).reduce((total, system) => total + Number(system.max || 0), 0);
-    const systems = (template.systems || []).map(system => `<div class="preset-line preset-system-line"><strong>${escapeHtml(system.name)}</strong><span>${system.current}/${system.max} HP</span><span>${percentageLabel(system.current, system.max)} integrity</span><div class="preset-line-actions"><button class="compact" data-action="edit-template-system" data-template="${template.id}" data-id="${system.id}">Edit</button><button class="compact danger" data-action="remove-template-system" data-template="${template.id}" data-id="${system.id}">Remove</button></div></div>`).join('');
-    const weapons = (template.weapons || []).map(weapon => `<div class="preset-line preset-weapon-line"><strong>${escapeHtml(weapon.name)}</strong><span>${escapeHtml(weapon.damage)} · To Hit ${signed(weapon.toHit || 0)}</span><span>${escapeHtml(weapon.mount)} · Ammo ${weapon.ammo}/${weapon.baseMaxAmmo} · Reserve ${weapon.reserveAmmo}/${weapon.baseMaxReserveAmmo}</span><div class="preset-line-actions"><button class="compact" data-action="edit-template-weapon" data-template="${template.id}" data-id="${weapon.id}">Edit</button><button class="compact danger" data-action="remove-template-weapon" data-template="${template.id}" data-id="${weapon.id}">Remove</button></div></div>`).join('');
-    return `<article class="card full preset-card"><div class="row"><div><h3>${escapeHtml(template.name)}</h3><p class="subtle">Reusable enemy ship preset · Hull ${hull}/${maxHull} · Shields ${template.shields.current}/${template.shields.max} · AC ${template.ac} · ${escapeHtml(template.range)} · ${escapeHtml(template.threat)}</p></div><span class="tag">${template.systems?.length || 0} systems · ${template.weapons?.length || 0} weapons</span></div><div class="actions"><button data-action="add-template" data-id="${template.id}">Add independent copy</button><button class="compact" data-action="edit-template" data-id="${template.id}">Edit preset stats</button><button class="compact" data-action="template-system" data-id="${template.id}">Add system</button><button class="compact" data-action="template-weapon" data-id="${template.id}">Add weapon</button><button class="danger" data-action="delete-template" data-id="${template.id}">Delete preset</button></div><section class="preset-section"><h4>Preset systems <span class="tag">one system per line</span></h4><div class="preset-lines">${systems || empty('No systems saved.')}</div></section><section class="preset-section"><h4>Preset weapons</h4><div class="preset-lines">${weapons || empty('No weapons saved.')}</div></section></article>`;
-  }).join('');
-  return `<div class="content-grid"><article class="card full"><h3>Enemy Presets / Created Ships</h3><p class="subtle">Save a configured enemy as a reusable preset, edit the preset independently, and add fresh copies to any encounter. Systems and weapons use compact horizontal lines instead of bulky columns. Presets are included in campaign downloads and DM local autosaves.</p><div class="actions"><button data-action="save-enemy-preset" ${state.enemies.length ? '' : 'disabled'}>Save encounter enemy as preset</button></div></article>${cards || `<article class="card full">${empty('No enemy presets saved yet. Configure an enemy, then save it here or from the Enemies/Workshop tabs.')}</article>`}</div>`;
-}
-
-function percentageLabel(current, maximum) {
-  return `${maximum > 0 ? Math.round((Number(current) / Number(maximum)) * 100) : 0}%`;
-}
-
-function combatSystemRows(systems = []) {
-  return systems.map(system => `<div class="combat-detail-line"><strong>${escapeHtml(system.name)}</strong><span>${system.current}/${system.max} HP</span><span>${percentageLabel(system.current, system.max)}</span></div>`).join('') || empty('No systems installed.');
-}
-
-function combatWeaponRows(weapons = [], playerShip = false) {
-  return weapons.map(weapon => {
-    const damage = playerShip ? weapon.effectiveDamage : weapon.damage;
-    const loadedMax = playerShip ? weapon.maxAmmo : weapon.baseMaxAmmo;
-    const reserveMax = playerShip ? weapon.maxReserveAmmo : weapon.baseMaxReserveAmmo;
-    const attack = playerShip ? ` · To Hit ${signed(weapon.attackModifier)} (base ${signed(weapon.toHit || 0)}) · Damage ${signed(weapon.damageBonus)}` : ` · To Hit ${signed(weapon.toHit || 0)}`;
-    return `<div class="combat-detail-line"><strong>${escapeHtml(weapon.name)}</strong><span>${escapeHtml(damage)}${attack}</span><span>${escapeHtml(weapon.mount)} · Mag ${weapon.ammo}/${loadedMax} · Reserve ${weapon.reserveAmmo}/${reserveMax}</span></div>`;
-  }).join('') || empty('No weapons installed.');
-}
-
-function renderCombatTracker() {
-  const tracker = state.combatTracker || {includePlayerShip:false,round:1,activeCombatantId:null,initiatives:{},lastEnemyRoll:null,lastDroneRoll:null};
-  const combatants = state.enemies.map(enemy => ({id:enemy.id,name:enemy.name,kind:'enemy',enemy}));
-  for (const drone of state.drones || []) combatants.push({id:drone.id,name:drone.name,kind:'drone',drone});
-  if (tracker.includePlayerShip) combatants.push({id:'player-ship',name:state.ship.name,kind:'player'});
-  combatants.sort((a, b) => Number(tracker.initiatives[b.id] || 0) - Number(tracker.initiatives[a.id] || 0) || a.name.localeCompare(b.name));
-  const active = combatants.find(combatant => combatant.id === tracker.activeCombatantId);
-  const cards = combatants.map(combatant => {
-    const initiative = Number(tracker.initiatives[combatant.id] || 0);
-    const isActive = combatant.id === tracker.activeCombatantId;
-    if (combatant.kind === 'player') {
-      return `<article class="card full combat-card ${isActive ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">PLAYER SHIP</p><h3>${escapeHtml(state.ship.name)}</h3></div><div class="actions"><span class="tag ${isActive ? 'good' : ''}">${isActive ? 'ACTIVE TURN' : `Initiative ${initiative}`}</span><button class="compact" data-action="set-combat-initiative" data-id="player-ship">Set initiative</button><button class="compact ghost" data-action="set-active-combatant" data-id="player-ship">Make active</button><button class="compact danger" data-action="toggle-player-combatant" data-include="false">Remove player ship</button></div></div><div class="combat-stats"><span><b>Hull</b> ${state.ship.hull.current}/${state.ship.hull.max}</span><span><b>Shields</b> ${state.ship.shields.current}/${state.ship.shields.max}</span><span><b>AC</b> ${state.ship.ac.total}</span><span><b>Speed</b> ${state.pilot.speed}/${state.pilot.maxSpeed}</span></div><details open><summary>Systems · ${state.ship.systems.length}</summary><div class="combat-detail-lines">${combatSystemRows(state.ship.systems)}</div></details><details open><summary>Weapons · ${state.ship.weapons.length}</summary><div class="combat-detail-lines">${combatWeaponRows(state.ship.weapons, true)}</div></details></article>`;
-    }
-    if (combatant.kind === 'drone') {
-      const drone = combatant.drone;
-      return `<article class="card full combat-card drone-combatant ${isActive ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">PLAYER SIDE · ALLIED DRONE</p><h3>${escapeHtml(drone.name)}</h3></div><div class="actions"><span class="tag ${isActive ? 'good' : ''}">${isActive ? 'ACTIVE TURN' : `Initiative ${initiative}`}</span><button class="compact" data-action="set-combat-initiative" data-id="${drone.id}">Set initiative</button><button class="compact ghost" data-action="set-active-combatant" data-id="${drone.id}">Make active</button></div></div><div class="combat-stats"><span><b>HP</b> ${drone.current}/${drone.max}</span><span><b>AC</b> ${drone.ac}</span><span><b>Side</b> Players</span></div>${drone.notes ? `<p class="subtle">${escapeHtml(drone.notes)}</p>` : ''}<details open><summary>Weapons · ${drone.weapons.length}</summary><div class="combat-detail-lines">${combatWeaponRows(drone.weapons)}</div></details></article>`;
-    }
-    const enemy = combatant.enemy;
-    const hull = enemy.systems.reduce((total, system) => total + Number(system.current || 0), 0);
-    const maxHull = enemy.systems.reduce((total, system) => total + Number(system.max || 0), 0);
-    return `<article class="card full combat-card ${isActive ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">ENEMY SHIP</p><h3>${escapeHtml(enemy.name)}</h3></div><div class="actions"><span class="tag ${isActive ? 'good' : ''}">${isActive ? 'ACTIVE TURN' : `Initiative ${initiative}`}</span><button class="compact" data-action="set-combat-initiative" data-id="${enemy.id}">Set initiative</button><button class="compact ghost" data-action="set-active-combatant" data-id="${enemy.id}">Make active</button></div></div><div class="combat-stats"><span><b>Hull</b> ${hull}/${maxHull}</span><span><b>Shields</b> ${enemy.shields.current}/${enemy.shields.max}</span><span><b>AC</b> ${enemy.ac}</span><span><b>Range</b> ${escapeHtml(enemy.range)}</span><span><b>Threat</b> ${escapeHtml(enemy.threat)}</span></div>${enemy.notes ? `<p class="subtle">${escapeHtml(enemy.notes)}</p>` : ''}<details open><summary>Systems · ${enemy.systems.length}</summary><div class="combat-detail-lines">${combatSystemRows(enemy.systems)}</div></details><details open><summary>Weapons · ${enemy.weapons.length}</summary><div class="combat-detail-lines">${combatWeaponRows(enemy.weapons)}</div></details></article>`;
-  }).join('');
-  const rollSummary = tracker.lastEnemyRoll?.rolls?.length ? tracker.lastEnemyRoll.rolls.map(roll => `${escapeHtml(roll.name)}: <b>${roll.total}</b>`).join(' · ') : 'No enemy initiatives rolled yet.';
-  const droneRollSummary = tracker.lastDroneRoll?.rolls?.length ? tracker.lastDroneRoll.rolls.map(roll => `${escapeHtml(roll.name)}: <b>${roll.total}</b>`).join(' · ') : 'No allied drone initiatives rolled yet.';
-  return `<div class="content-grid"><article class="card full combat-toolbar"><div><p class="eyebrow">DM ONLY</p><h3>Combat Tracker · Round ${tracker.round}</h3><p class="subtle">Every encounter enemy appears automatically with exact stats and weapons, and every player-side drone appears automatically as an allied combatant. Add the player ship when it joins the initiative order.</p></div><div class="actions"><button data-action="roll-enemy-initiatives" ${state.enemies.length ? '' : 'disabled'}>Roll all enemy initiatives</button><button data-action="roll-drone-initiatives" ${(state.drones || []).length ? '' : 'disabled'}>Roll all drone initiatives</button><button data-action="toggle-player-combatant" data-include="true" ${tracker.includePlayerShip ? 'disabled' : ''}>Add player ship</button><button data-action="advance-combat-turn" ${combatants.length ? '' : 'disabled'}>Next turn</button><button class="ghost" data-action="reset-combat-tracker">Reset tracker</button></div><p class="subtle combat-roll-summary"><b>Enemies:</b> ${rollSummary}</p><p class="subtle combat-roll-summary"><b>Drones:</b> ${droneRollSummary}</p><div class="active-turn-banner"><small>CURRENT TURN</small><strong>${active ? escapeHtml(active.name) : 'Not started'}</strong></div></article>${cards || `<article class="card full">${empty('No combatants yet. Add an enemy, add an allied drone, or add the player ship here.')}</article>`}</div>`;
-}
-
-function renderSaves() {
-  const backup = localStorage.getItem(`spelljammerAutosave:${session.code}`);
-  let savedAt = 'No local backup';
-  try { savedAt = backup ? new Date(JSON.parse(backup).savedAt).toLocaleString() : savedAt; } catch {}
-  return `<div class="content-grid"><article class="card"><h3>Save encounter</h3><p class="subtle">Downloads ship systems, enemies, templates, orders, installed upgrades, the Upgrade Library, ammunition, disclosures, player-side drones, Combat Tracker state, and log.</p><button data-action="save-file">Download save file</button></article><article class="card"><h3>Load encounter</h3><p class="subtle">Loading replaces the current encounter for every connected player.</p><button data-action="load-file">Choose save file</button><input id="save-file-input" class="hidden" type="file" accept="application/json,.json"></article><article class="card"><h3>Local autosave</h3><p class="subtle">Latest backup: ${escapeHtml(savedAt)}</p><button data-action="restore-backup" ${backup?'':'disabled'}>Restore local backup</button></article><article class="card"><h3>New encounter</h3><p class="subtle">Resets the room but keeps connected crew.</p><button class="danger" data-action="new-encounter">New ship</button></article></div>`;
-}
-
-function renderLog() {
-  return `<div class="content-grid"><article class="card full"><h3>Campaign log</h3><div class="log">${state.log.slice().reverse().map(entry => `<div class="log-entry"><b>${new Date(entry.at).toLocaleTimeString()}</b> · ${escapeHtml(entry.text)}</div>`).join('')}</div></article></div>`;
-}
-
-function empty(message) { return `<div class="empty">${escapeHtml(message)}</div>`; }
-function option(item, selected) {
-  const value = typeof item === 'object' ? item.value : item;
-  const label = typeof item === 'object' ? item.label : item;
-  return `<option value="${escapeHtml(value)}" ${String(value)===String(selected)?'selected':''}>${escapeHtml(label)}</option>`;
-}
-
-async function action(type, payload = {}) {
-  if (requestInFlight) return;
-  requestInFlight = true;
-  try {
-    const result = await api(`/api/rooms/${session.code}/action`, { method: 'POST', body: { type, payload } });
-    state = result.state;
-    render();
-    showMessage(appMessage, 'Command synchronized.', 'success');
-  } catch (error) {
-    showMessage(appMessage, error.message, 'error');
-  } finally {
-    requestInFlight = false;
-  }
-}
-
-function modalFields(title, fields) {
-  return new Promise(resolve => {
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
-    backdrop.innerHTML = `<form class="modal"><h2>${escapeHtml(title)}</h2><div class="field-grid">${fields.map(f => `<label>${escapeHtml(f.label)}${f.type==='select'?`<select name="${f.name}">${f.options.map(v=>option(v,f.value)).join('')}</select>`:`<input name="${f.name}" type="${f.type||'text'}" value="${escapeHtml(f.value??'')}" ${f.type==='number'?'class="quick-number" inputmode="decimal"':''} ${f.placeholder!==undefined?`placeholder="${escapeHtml(f.placeholder)}"`:''} ${f.allowBlank?'data-allow-blank="true"':''} ${f.min!==undefined?`min="${f.min}"`:''}>`}</label>`).join('')}</div><div class="actions"><button type="submit">Apply</button><button type="button" class="ghost" data-cancel>Cancel</button></div></form>`;
-    document.body.appendChild(backdrop);
-    const form = backdrop.querySelector('form');
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      for (const input of form.querySelectorAll('input[type="number"]')) {
-        if (input.value === '' && input.dataset.allowBlank !== 'true') input.value = input.dataset.previousValue ?? '0';
-      }
-      const values = Object.fromEntries(new FormData(form));
-      backdrop.remove();
-      resolve(values);
-    });
-    backdrop.querySelector('[data-cancel]').addEventListener('click', () => { backdrop.remove(); resolve(null); });
-    form.querySelector('input,select')?.focus();
-  });
-}
-
-async function systemEditor(system = {}) {
-  const values = await modalFields(system.id ? 'Edit system' : 'Add system', [
-    {name:'name',label:'System name',value:system.name||''},{name:'current',label:'Current HP',type:'number',min:0,value:system.current??50},{name:'max',label:'Base maximum HP',type:'number',min:1,value:system.baseMax??system.max??50}
-  ]);
-  return values ? {...system,name:values.name,current:Number(values.current),max:Number(values.max)} : null;
-}
-
-async function weaponEditor(weapon = {}) {
-  const values = await modalFields(weapon.id ? 'Edit weapon' : 'Add weapon', [
-    {name:'name',label:'Weapon name',value:weapon.name||''},{name:'damage',label:'Damage dice',value:weapon.damage||'2d10'},{name:'toHit',label:'Base +To Hit',type:'number',value:weapon.toHit??0},{name:'mount',label:'Mount',type:'select',options:['Front','Port','Starboard','All'],value:weapon.mount||'Front'},{name:'ammo',label:'Loaded ammo',type:'number',min:0,value:weapon.ammo??4},{name:'baseMaxAmmo',label:'Base magazine capacity',type:'number',min:0,value:weapon.baseMaxAmmo??4},{name:'reserveAmmo',label:'Current reserve ammo (DM)',type:'number',min:0,value:weapon.reserveAmmo??12},{name:'baseMaxReserveAmmo',label:'Base reserve capacity',type:'number',min:0,value:weapon.baseMaxReserveAmmo??12},{name:'status',label:'Status',value:weapon.status||'Operational'}
-  ]);
-  return values ? {...weapon,...values,toHit:Number(values.toHit),ammo:Number(values.ammo),baseMaxAmmo:Number(values.baseMaxAmmo),reserveAmmo:Number(values.reserveAmmo),baseMaxReserveAmmo:Number(values.baseMaxReserveAmmo)} : null;
-}
-
-async function weaponUpgradeEditor(weapon, upgrade = {}, title = `Add upgrade · ${weapon.name}`) {
-  const values = await modalFields(title, [
-    {name:'name',label:'Upgrade name',value:upgrade.name||'Weapon upgrade'},
-    {name:'toHit',label:'To Hit bonus',type:'number',value:upgrade.toHit??0},
-    {name:'damage',label:'+Damage bonus',type:'number',value:upgrade.damage??0}
-  ]);
-  return values ? {name:values.name,toHit:Number(values.toHit),damage:Number(values.damage)} : null;
-}
-
-async function systemUpgradeEditor(system, upgrade = {}, title = `Add upgrade · ${system.name}`) {
-  const values = await modalFields(title, [
-    {name:'name',label:'Upgrade name',value:upgrade.name||'System upgrade'},
-    {name:'hp',label:'Maximum system HP',type:'number',value:upgrade.hp??0},
-    {name:'repair',label:'Repair HP per supply',type:'number',value:upgrade.repair??0},
-    {name:'ac',label:'AC (Hull Structure)',type:'number',value:upgrade.ac??0},
-    {name:'maxSpeed',label:'Maximum speed (Helm)',type:'number',value:upgrade.maxSpeed??0},
-    {name:'toHit',label:'To Hit (Weapon Controls)',type:'number',value:upgrade.toHit??0},
-    {name:'damage',label:'Damage (Weapon Controls)',type:'number',value:upgrade.damage??0},
-    {name:'maxAmmo',label:'Magazine / weapon (Weapon Controls)',type:'number',value:upgrade.maxAmmo??0},
-    {name:'reserveAmmo',label:'Reserve / weapon (Weapon Controls)',type:'number',value:upgrade.reserveAmmo??0},
-    {name:'shields',label:'Shield capacity (Arcane Wards)',type:'number',value:upgrade.shields??0}
-  ]);
-  return values ? Object.fromEntries(Object.entries(values).map(([key,value]) => [key, key === 'name' ? value : Number(value)])) : null;
-}
-
-async function shipUpgradeEditor(title = 'Create ship upgrade', upgrade = {}) {
-  const values = await modalFields(title, [{name:'name',label:'Name',value:upgrade.name||'Ship upgrade'},{name:'hull',label:'Hull capacity',type:'number',value:upgrade.hull??0},{name:'shields',label:'Shield capacity',type:'number',value:upgrade.shields??0},{name:'ac',label:'Armor Class bonus',type:'number',value:upgrade.ac??0},{name:'toHit',label:'To Hit bonus',type:'number',value:upgrade.toHit??0},{name:'damage',label:'+Damage bonus',type:'number',value:upgrade.damage??0},{name:'maxAmmo',label:'Magazine capacity / weapon',type:'number',value:upgrade.maxAmmo??0},{name:'reserveAmmo',label:'Reserve ammo / weapon',type:'number',value:upgrade.reserveAmmo??0}]);
-  return values ? Object.fromEntries(Object.entries(values).map(([key,value]) => [key, key === 'name' ? value : Number(value)])) : null;
-}
-
-async function enemyEditor(enemy = {}) {
-  const values = await modalFields(enemy.id ? 'Edit enemy ship' : 'Add enemy ship', [
-    {name:'name',label:'Name',value:enemy.name||''},{name:'ac',label:'Armor class',type:'number',min:0,value:enemy.ac??15},{name:'range',label:'Range',value:enemy.range||'Long'},{name:'threat',label:'Threat',value:enemy.threat||'Unknown'},{name:'shieldCurrent',label:'Current shields',type:'number',min:0,value:enemy.shields?.current??50},{name:'shieldMax',label:'Maximum shields',type:'number',min:0,value:enemy.shields?.max??50},{name:'notes',label:'Notes',value:enemy.notes||''}
-  ]);
-  return values ? {...enemy,name:values.name,ac:Number(values.ac),range:values.range,threat:values.threat,notes:values.notes,shields:{current:Number(values.shieldCurrent),max:Number(values.shieldMax)}} : null;
-}
-
-async function droneEditor(drone = {}) {
-  const values = await modalFields(drone.id ? 'Edit allied drone' : 'Add allied drone', [
-    {name:'name',label:'Drone name',value:drone.name||''},
-    {name:'current',label:'Current HP',type:'number',min:0,value:drone.current??30},
-    {name:'max',label:'Maximum HP',type:'number',min:1,value:drone.max??30},
-    {name:'ac',label:'Armor class',type:'number',min:0,value:drone.ac??15},
-    {name:'notes',label:'Notes',value:drone.notes||''}
-  ]);
-  return values ? {...drone,name:values.name,current:Number(values.current),max:Number(values.max),ac:Number(values.ac),notes:values.notes} : null;
-}
-
-$('#create-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (requestInFlight) return;
-  const button = $('#create-room');
-  requestInFlight = true;
-  clearMessage(lobbyMessage);
-  button.disabled = true;
-  button.textContent = 'Creating secure room…';
-  showMessage(lobbyMessage, 'Contacting the server…');
-  try {
-    const pin = $('#create-dm-pin').value.trim();
-    if (!/^\d{4}$/.test(pin)) throw new Error('DM PIN must contain exactly four digits.');
-    const result = await api('/api/rooms', { method: 'POST', body: { playerName: $('#create-player-name').value, shipName: $('#create-ship-name').value, dmPin: pin } });
-    session = { code: result.code, sessionId: result.sessionId };
-    storeSession();
-    enterConsole(result.state);
-    showMessage(appMessage, `Command room ${result.code} created.`, 'success');
-  } catch (error) {
-    showMessage(lobbyMessage, error.message, 'error');
-    setNetwork('offline', 'Create request failed');
-  } finally {
-    requestInFlight = false;
-    button.disabled = false;
-    button.textContent = 'Create command room';
-  }
-});
-
-$('#join-role').addEventListener('change', event => $('#join-pin-row').classList.toggle('hidden', event.target.value !== 'dm'));
-$('#join-code').addEventListener('input', event => event.target.value = event.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,5));
-
-$('#join-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (requestInFlight) return;
-  requestInFlight = true;
-  const button = $('#join-room');
-  button.disabled = true;
-  button.textContent = 'Joining…';
-  try {
-    const code = $('#join-code').value.trim().toUpperCase();
-    if (!/^[A-Z0-9]{5}$/.test(code)) throw new Error('Enter the five-character room code.');
-    const result = await api(`/api/rooms/${code}/join`, { method: 'POST', body: { playerName: $('#join-player-name').value, role: $('#join-role').value, dmPin: $('#join-dm-pin').value } });
-    session = { code, sessionId: result.sessionId };
-    storeSession();
-    enterConsole(result.state);
-  } catch (error) { showMessage(lobbyMessage, error.message, 'error'); }
-  finally { requestInFlight = false; button.disabled = false; button.textContent = 'Join room'; }
-});
-
-$('#leave-room').addEventListener('click', () => leaveRoom());
-$('#copy-code').addEventListener('click', async () => { await navigator.clipboard?.writeText(state.room.code); showMessage(appMessage, 'Room code copied.', 'success'); });
-const sidebar = document.querySelector('.sidebar');
-$('#nav-toggle')?.addEventListener('click', () => sidebar?.classList.toggle('open'));
-document.querySelectorAll('[data-lobby-mode]').forEach(button => button.addEventListener('click', () => {
-  const mode = button.dataset.lobbyMode;
-  document.querySelectorAll('[data-lobby-mode]').forEach(item => item.classList.toggle('active', item === button));
-  $('#join-form').classList.toggle('hidden', mode !== 'join');
-  $('#create-form').classList.toggle('hidden', mode !== 'create');
-}));
-tabsEl.addEventListener('click', event => { const button = event.target.closest('[data-tab]'); if (!button) return; activeTab = button.dataset.tab; sidebar?.classList.remove('open'); render(); });
-
-document.addEventListener('focusin', event => {
-  const input = event.target.closest?.('input[type="number"]');
-  if (!input || input.dataset.quickEditing === 'true') return;
-  input.dataset.previousValue = input.value;
-  input.dataset.quickEditing = 'true';
-  input.value = '';
-});
-
-document.addEventListener('focusout', event => {
-  const input = event.target.closest?.('input[type="number"]');
-  if (!input || input.dataset.quickEditing !== 'true') return;
-  if (input.value === '' && input.dataset.allowBlank !== 'true') input.value = input.dataset.previousValue ?? '0';
-  delete input.dataset.previousValue;
-  delete input.dataset.quickEditing;
-});
-
-contentEl.addEventListener('submit', async event => {
-  event.preventDefault();
-  if (event.target.id === 'pilot-form') {
-    const data = Object.fromEntries(new FormData(event.target));
-    data.speed = Number(data.speed);
-    await action('pilotUpdate', data);
-  }
-  if (event.target.id === 'order-form') await action('captainOrder', Object.fromEntries(new FormData(event.target)));
-});
-
-contentEl.addEventListener('change', async event => {
-  const input = event.target;
-  if (input.matches('[data-reveal]')) await action('dmSetReveal', { enemyId: input.dataset.enemy, field: input.dataset.reveal, value: input.checked });
-  if (input.matches('[data-reveal-system]')) await action('dmSetReveal', { enemyId: input.dataset.enemy, field: 'system', systemId: input.dataset.revealSystem, value: input.checked });
-  if (input.id === 'save-file-input' && input.files[0]) {
-    try {
-      const parsed = JSON.parse(await input.files[0].text());
-      if (confirm('Load this save for every connected player?')) await action('dmLoadState', { state: parsed });
-    } catch { showMessage(appMessage, 'That file is not valid Spelljammer JSON.', 'error'); }
-  }
-});
-
-contentEl.addEventListener('click', async event => {
-  const button = event.target.closest('[data-action]');
-  if (!button) return;
-  const kind = button.dataset.action, id = button.dataset.id, enemyId = button.dataset.enemy, droneId = button.dataset.drone, weaponId = button.dataset.weapon, systemId = button.dataset.system, templateId = button.dataset.template;
-  if (kind === 'change-role') {
-    const values = await modalFields('Change role', [{name:'role',label:'Role',type:'select',options:state.roles,value:state.me.role}]);
-    if (values) await action('changeRole', values);
-  }
-  if (kind === 'select-target') await action('selectTarget', { enemyId: id });
-  if (kind === 'fire') {
-    const target = state.enemies.find(e => e.id === state.me.targetId);
-    const weapon = state.ship.weapons.find(w => w.id === id);
-    const values = await modalFields(`Fire at ${target?.name || 'target'}`, [{name:'damage',label:`Rolled dice total before automatic ${signed(weapon?.damageBonus || 0)} damage bonus`,type:'number',min:1,value:1}]);
-    if (values) await action('fireWeapon', { weaponId: id, enemyId: state.me.targetId, damage: Number(values.damage) });
-  }
-  if (kind === 'reload') await action('reloadWeapon', { weaponId: id });
-  if (kind === 'repair-system') await action('repairSystem', { systemId: id });
-  if (kind === 'repair-hull') await action('repairHull');
-  if (kind === 'order-status') await action('orderStatus', { orderId: id, status: button.dataset.status });
-  if (kind === 'incoming-damage') {
-    const values = await modalFields('Apply incoming damage', [{name:'damage',label:'Damage',type:'number',min:1,value:10},{name:'bypassShields',label:'Bypass shields? (yes/no)',value:'no'}]);
-    if (values) await action('dmApplyDamage', { damage:Number(values.damage), bypassShields:/^y/i.test(values.bypassShields) });
-  }
-  if (kind === 'edit-resources') {
-    const values = await modalFields('Edit resources', [{name:'shieldCurrent',label:'Current shields',type:'number',min:0,value:state.ship.shields.current},{name:'shieldMax',label:'Maximum shields',type:'number',min:0,value:state.ship.shields.max},{name:'supplies',label:'Repair supplies',type:'number',min:0,value:state.ship.repairSupplies}]);
-    if (values) { await action('dmSetResource',{resource:'shields',current:Number(values.shieldCurrent),max:Number(values.shieldMax)}); await action('dmSetResource',{resource:'repairSupplies',current:Number(values.supplies)}); }
-  }
-  if (kind === 'edit-hull-ac') {
-    const values = await modalFields('Hull and Shield Armor Class', [{name:'hullBaseAc',label:'Hull Structure base AC',type:'number',min:0,value:state.ship.ac.hullBase},{name:'shieldBaseAc',label:'Shield base AC',type:'number',min:0,value:state.ship.ac.shieldBase}]);
-    if (values) { await action('dmSetHullBaseAc',{baseAc:Number(values.hullBaseAc)}); await action('dmSetShieldBaseAc',{baseAc:Number(values.shieldBaseAc)}); }
-  }
-  if (kind === 'add-system' || kind === 'edit-system') {
-    const existing = state.ship.systems.find(s=>s.id===id) || {};
-    const system = await systemEditor(existing); if(system) await action('dmUpsertSystem',{system});
-  }
-  if (kind === 'remove-system' && confirm('Remove this player-ship system?')) await action('dmRemoveSystem',{systemId:id});
-  if (kind === 'add-system-upgrade') {
-    const existing = state.ship.systems.find(system => system.id === id);
-    const upgrade = existing ? await systemUpgradeEditor(existing) : null;
-    if (upgrade) await action('dmAddSystemUpgrade',{systemId:id,upgrade});
-  }
-  if (kind === 'remove-system-upgrade' && confirm('Delete this upgrade from this system?')) await action('dmRemoveSystemUpgrade',{systemId,upgradeId:id});
-  if (kind === 'save-system-upgrade-preset') {
-    const system = state.ship.systems.find(item => item.id === systemId);
-    const upgrade = system?.upgrades?.find(item => item.id === id);
-    if (upgrade) await action('dmSaveUpgradePreset',{preset:{...upgrade,kind:'system',id:undefined}});
-  }
-  if (kind === 'add-weapon' || kind === 'edit-weapon') {
-    const existing = state.ship.weapons.find(w=>w.id===id) || {};
-    const weapon = await weaponEditor(existing); if(weapon) await action('dmUpsertWeapon',{weapon});
-  }
-  if (kind === 'add-weapon-upgrade') {
-    const existing = state.ship.weapons.find(w=>w.id===id);
-    const upgrade = existing ? await weaponUpgradeEditor(existing) : null;
-    if (upgrade) await action('dmAddWeaponUpgrade',{weaponId:id,upgrade});
-  }
-  if (kind === 'remove-weapon-upgrade' && confirm('Delete this upgrade from this weapon?')) await action('dmRemoveWeaponUpgrade',{weaponId,upgradeId:id});
-  if (kind === 'save-weapon-upgrade-preset') {
-    const weapon = state.ship.weapons.find(item => item.id === weaponId);
-    const upgrade = weapon?.upgrades?.find(item => item.id === id);
-    if (upgrade) await action('dmSaveUpgradePreset',{preset:{kind:'weapon',name:upgrade.name,toHit:upgrade.toHit,damage:upgrade.damage}});
-  }
-  if (kind === 'open-upgrade-library') { activeTab = 'library'; render(); }
-  if (kind === 'remove-weapon' && confirm('Remove this weapon?')) await action('dmRemoveWeapon',{weaponId:id});
-  if (kind === 'add-upgrade') {
-    const upgrade = await shipUpgradeEditor('Install player-ship upgrade');
-    if(upgrade) await action('dmAddUpgrade',{upgrade});
-  }
-  if (kind === 'save-ship-upgrade-preset') {
-    const upgrade = state.ship.upgrades.find(item => item.id === id);
-    if (upgrade) await action('dmSaveUpgradePreset',{preset:{...upgrade,kind:'ship',id:undefined}});
-  }
-  if (kind === 'remove-upgrade' && confirm('Remove this upgrade?')) await action('dmRemoveUpgrade',{upgradeId:id});
-  if (kind === 'create-weapon-preset') {
-    const firstWeapon = state.ship.weapons[0] || {name:'Weapon'};
-    const preset = await weaponUpgradeEditor(firstWeapon, {}, 'Create weapon upgrade preset');
-    if (preset) await action('dmSaveUpgradePreset',{preset:{...preset,kind:'weapon'}});
-  }
-  if (kind === 'create-system-preset') {
-    const firstSystem = state.ship.systems[0] || {name:'System'};
-    const preset = await systemUpgradeEditor(firstSystem, {}, 'Create system upgrade preset');
-    if (preset) await action('dmSaveUpgradePreset',{preset:{...preset,kind:'system'}});
-  }
-  if (kind === 'create-ship-preset') {
-    const preset = await shipUpgradeEditor('Create ship upgrade preset');
-    if (preset) await action('dmSaveUpgradePreset',{preset:{...preset,kind:'ship'}});
-  }
-  if (kind === 'apply-upgrade-preset') {
-    const preset = (state.upgradeLibrary || []).find(item => item.id === id);
-    if (preset?.kind === 'system') {
-      if (!state.ship.systems.length) showMessage(appMessage, 'Add a player system before installing this preset.', 'error');
-      else {
-        const values = await modalFields(`Install ${preset.name}`, [{name:'systemId',label:'Player-ship system',type:'select',options:state.ship.systems.map(system => ({value:system.id,label:system.name})),value:state.ship.systems[0].id}]);
-        if (values) await action('dmApplyUpgradePreset',{presetId:id,systemId:values.systemId});
-      }
-    } else if (preset?.kind === 'weapon') {
-      if (!state.ship.weapons.length) showMessage(appMessage, 'Add a player weapon before installing this preset.', 'error');
-      else {
-        const values = await modalFields(`Install ${preset.name}`, [{name:'weaponId',label:'Weapon',type:'select',options:state.ship.weapons.map(weapon => ({value:weapon.id,label:weapon.name})),value:state.ship.weapons[0].id}]);
-        if (values) await action('dmApplyUpgradePreset',{presetId:id,weaponId:values.weaponId});
-      }
-    } else if (preset && confirm(`Install ${preset.name} on the player ship?`)) await action('dmApplyUpgradePreset',{presetId:id});
-  }
-  if (kind === 'delete-upgrade-preset' && confirm('Delete this saved preset? Installed upgrades will not be affected.')) await action('dmDeleteUpgradePreset',{presetId:id});
-  if (kind === 'toggle-player-combatant') await action('dmTogglePlayerCombatant',{include:button.dataset.include === 'true'});
-  if (kind === 'roll-enemy-initiatives') await action('dmRollEnemyInitiatives');
-  if (kind === 'roll-drone-initiatives') await action('dmRollDroneInitiatives');
-  if (kind === 'set-combat-initiative') {
-    const initiatives = state.combatTracker?.initiatives || {};
-    const current = Object.hasOwn(initiatives, id) ? initiatives[id] : '';
-    const values = await modalFields('Set combat initiative', [{name:'initiative',label:'Initiative',type:'number',value:current,placeholder:'Enter initiative',allowBlank:true}]);
-    if (values && values.initiative !== '') await action('dmSetCombatantInitiative',{combatantId:id,initiative:Number(values.initiative)});
-  }
-  if (kind === 'set-active-combatant') await action('dmSetActiveCombatant',{combatantId:id});
-  if (kind === 'advance-combat-turn') await action('dmAdvanceCombatTurn');
-  if (kind === 'reset-combat-tracker' && confirm('Reset the round, active turn, and all initiative values?')) await action('dmResetCombatTracker');
-  if (kind === 'add-drone') { const drone=await droneEditor(); if(drone) await action('dmAddDrone',{drone}); }
-  if (kind === 'edit-drone') { const drone=(state.drones||[]).find(item=>item.id===id); const update=await droneEditor(drone); if(update) await action('dmUpdateDrone',{drone:update}); }
-  if (kind === 'remove-drone' && confirm('Remove this allied drone?')) await action('dmRemoveDrone',{droneId:id});
-  if (kind === 'drone-weapon' || kind === 'edit-drone-weapon') {
-    const drone=(state.drones||[]).find(item=>item.id===(droneId||id)); const weapon=drone?.weapons.find(item=>item.id===id)||{}; const edited=await weaponEditor(weapon); if(edited) await action('dmUpsertDroneWeapon',{droneId:drone.id,weapon:edited});
-  }
-  if (kind === 'remove-drone-weapon' && confirm('Remove this drone weapon?')) await action('dmRemoveDroneWeapon',{droneId,weaponId:id});
-  if (kind === 'add-enemy') { const enemy=await enemyEditor(); if(enemy) await action('dmAddEnemy',{enemy}); }
-  if (kind === 'edit-enemy') { const enemy=state.enemies.find(e=>e.id===id); const update=await enemyEditor(enemy); if(update) await action('dmUpdateEnemy',{enemy:update}); }
-  if (kind === 'remove-enemy' && confirm('Remove this enemy?')) await action('dmRemoveEnemy',{enemyId:id});
-  if (kind === 'enemy-system' || kind === 'edit-enemy-system') {
-    const enemy=state.enemies.find(e=>e.id===(enemyId||id)); const system=enemy?.systems.find(s=>s.id===id)||{}; const edited=await systemEditor(system); if(edited) await action('dmUpsertEnemySystem',{enemyId:enemy.id,system:edited});
-  }
-  if (kind === 'remove-enemy-system' && confirm('Remove this enemy system?')) await action('dmRemoveEnemySystem',{enemyId,systemId:id});
-  if (kind === 'enemy-weapon' || kind === 'edit-enemy-weapon') {
-    const enemy=state.enemies.find(e=>e.id===(enemyId||id)); const weapon=enemy?.weapons.find(w=>w.id===id)||{}; const edited=await weaponEditor(weapon); if(edited) await action('dmUpsertEnemyWeapon',{enemyId:enemy.id,weapon:edited});
-  }
-  if (kind === 'remove-enemy-weapon' && confirm('Remove this enemy weapon?')) await action('dmRemoveEnemyWeapon',{enemyId,weaponId:id});
-  if (kind === 'save-template') { const name=prompt('Template name',state.enemies.find(e=>e.id===id)?.name||'Enemy'); if(name) await action('dmSaveTemplate',{enemyId:id,name}); }
-  if (kind === 'save-enemy-preset') {
-    if (!state.enemies.length) showMessage(appMessage, 'Add an enemy ship before creating a preset.', 'error');
-    else {
-      const values = await modalFields('Save encounter enemy as preset', [
-        {name:'enemyId',label:'Enemy ship',type:'select',options:state.enemies.map(enemy => ({value:enemy.id,label:enemy.name})),value:state.enemies[0].id},
-        {name:'name',label:'Preset name',value:state.enemies[0].name}
-      ]);
-      if (values) await action('dmSaveTemplate',{enemyId:values.enemyId,name:values.name});
-    }
-  }
-  if (kind === 'add-template') {
-    const template = state.templates.find(item => item.id === id);
-    const values = template ? await modalFields('Add independent enemy copy', [{name:'name',label:'Enemy name in this encounter',value:template.name}]) : null;
-    if (values) await action('dmAddTemplate',{templateId:id,name:values.name});
-  }
-  if (kind === 'edit-template') {
-    const template = state.templates.find(item => item.id === id);
-    const update = template ? await enemyEditor(template) : null;
-    if (update) await action('dmUpdateTemplate',{template:update});
-  }
-  if (kind === 'template-system' || kind === 'edit-template-system') {
-    const template = state.templates.find(item => item.id === (templateId || id));
-    const system = template?.systems.find(item => item.id === id) || {};
-    const edited = template ? await systemEditor(system) : null;
-    if (edited) await action('dmUpsertTemplateSystem',{templateId:template.id,system:edited});
-  }
-  if (kind === 'remove-template-system' && confirm('Remove this system from the enemy preset?')) await action('dmRemoveTemplateSystem',{templateId,systemId:id});
-  if (kind === 'template-weapon' || kind === 'edit-template-weapon') {
-    const template = state.templates.find(item => item.id === (templateId || id));
-    const weapon = template?.weapons.find(item => item.id === id) || {};
-    const edited = template ? await weaponEditor(weapon) : null;
-    if (edited) await action('dmUpsertTemplateWeapon',{templateId:template.id,weapon:edited});
-  }
-  if (kind === 'remove-template-weapon' && confirm('Remove this weapon from the enemy preset?')) await action('dmRemoveTemplateWeapon',{templateId,weaponId:id});
-  if (kind === 'delete-template' && confirm('Delete this enemy preset? Existing encounter copies will not be affected.')) await action('dmDeleteTemplate',{templateId:id});
-  if (kind === 'save-file') {
-    const data = await api(`/api/rooms/${session.code}/export`);
-    const blob = new Blob([JSON.stringify(data,null,2)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`${state.ship.name.replace(/[^a-z0-9]+/gi,'-').toLowerCase()}-${new Date().toISOString().slice(0,10)}.json`; a.click(); URL.revokeObjectURL(a.href);
-  }
-  if (kind === 'load-file') $('#save-file-input')?.click();
-  if (kind === 'restore-backup') { const raw=localStorage.getItem(`spelljammerAutosave:${session.code}`); if(raw&&confirm('Restore the latest local backup?')) await action('dmLoadState',{state:JSON.parse(raw).state}); }
-  if (kind === 'new-encounter') { const name=prompt('New player ship name',state.ship.name); if(name&&confirm('Reset the encounter for everyone?')) await action('dmNewState',{shipName:name}); }
-});
-
-(async function init(){
-  await healthCheck();
-  try {
-    const storedSession = localStorage.getItem(SESSION_KEY) || LEGACY_SESSION_KEYS.map(key => localStorage.getItem(key)).find(Boolean) || 'null';
-    session = JSON.parse(storedSession);
-    if (session) storeSession();
-    if (session?.code && session?.sessionId) {
-      const restored = await api(`/api/rooms/${session.code}/state`);
-      enterConsole(restored);
-    }
-  } catch (error) {
-    session = null; storeSession(); showMessage(lobbyMessage, `Previous room unavailable: ${error.message}`, 'error');
-  }
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
-})();
+document.addEventListener("click",e=>{const nav=e.target.closest("[data-nav]");if(nav){page=nav.dataset.nav;renderNav();render();$(".sidebar").classList.remove("open");return}const a=e.target.closest("[data-act]");if(a)handleAction(a.dataset.act,a)});
+document.addEventListener("change",e=>{if(e.target.dataset.init)send("setInitiative",{targetId:e.target.dataset.init,value:e.target.value});if(e.target.dataset.reveal)send("setEnemyReveal",{enemyId:e.target.dataset.enemy,field:e.target.dataset.reveal,value:e.target.checked});if(e.target.dataset.revealSystem)send("setEnemyReveal",{enemyId:e.target.dataset.enemy,field:"system",systemId:e.target.dataset.revealSystem,value:e.target.checked})});
+$("#loadFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;try{const loaded=JSON.parse(await f.text());if(confirm(`Load ${f.name} for everyone in the room?`))await send("replaceState",{state:loaded})}catch(err){toast(`Invalid save file: ${err.message}`,true)}e.target.value=""});
+$("#createRoom").addEventListener("click",createRoom);$("#joinRoom").addEventListener("click",joinRoom);$("#leaveRoom").addEventListener("click",leave);$("#mobileMenu").addEventListener("click",()=>$(".sidebar").classList.toggle("open"));
+checkHealth();if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
