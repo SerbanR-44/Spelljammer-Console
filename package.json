@@ -1,8 +1,8 @@
 {
   "name": "spelljammer-multiplayer-console",
-  "version": "6.13.1",
+  "version": "6.14.1",
   "private": true,
-  "description": "Full multiplayer Spelljammer console with enemy deletion, reusable drone presets, player-side drones, selective Lookout intelligence, Enemy Presets, DM Combat Tracker, upgrades, and saves",
+  "description": "Full multiplayer Spelljammer console with a DM-assigned Drone Controller station, enemy deletion, reusable drone presets, player-side drones, selective Lookout intelligence, Enemy Presets, DM Combat Tracker, upgrades, and saves",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const rooms = new Map();
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const ROLES = ['captain', 'pilot', 'gunner', 'engineer', 'lookout', 'crew'];
+const ROLES = ['captain', 'pilot', 'gunner', 'engineer', 'lookout', 'drone_controller', 'crew'];
 const MANEUVER_MODIFIERS = {
   'Hold Course': 2,
   'Standard Turn': 1,
@@ -52,7 +52,7 @@ function defaultSystems() {
 
 function defaultState(shipName = 'The Astral Wren') {
   return {
-    schemaVersion: 13,
+    schemaVersion: 14,
     ship: {
       name: text(shipName, 60) || 'The Astral Wren',
       shields: { current: 100, max: 100, baseAc: 0 },
@@ -70,7 +70,7 @@ function defaultState(shipName = 'The Astral Wren') {
     drones: [],
     dronePresets: [],
     templates: [],
-    combatTracker: { includePlayerShip: false, round: 1, activeCombatantId: null, initiatives: {}, lastEnemyRoll: null, lastDroneRoll: null },
+    combatTracker: { includePlayerShip: false, round: 1, activeCombatantId: null, initiatives: {}, lastEnemyRoll: null, lastDroneRoll: null, enforceDroneTurns: false },
     orders: [],
     log: [{ id: id('log'), at: new Date().toISOString(), text: 'Command room initialized.' }]
   };
@@ -305,6 +305,22 @@ function publicSession(session) {
   return { id: session.id, name: session.name, role: session.role, targetId: session.targetId || null, connected: Boolean(session.connected) };
 }
 
+function canControlDrone(session, drone) {
+  return session.role === 'dm' || (session.role === 'drone_controller' && drone.controllerSessionId === session.id);
+}
+
+function droneView(drone, session) {
+  const assignedToMe = session.role !== 'dm' && canControlDrone(session, drone);
+  if (session.role === 'dm') return { ...drone, assignedToMe: false };
+  const { controllerSessionId: _privateControllerSessionId, ...visible } = drone;
+  return { ...visible, controllerName: drone.controllerName || null, assignedToMe };
+}
+
+function enforceDroneTurn(state, session, drone) {
+  if (session.role === 'dm' || !state.combatTracker.enforceDroneTurns || !state.combatTracker.activeCombatantId) return;
+  if (state.combatTracker.activeCombatantId !== drone.id) throw new Error(`It is not ${drone.name}'s active turn.`);
+}
+
 function stateFor(room, session) {
   const isDm = session.role === 'dm';
   const state = room.state;
@@ -326,12 +342,17 @@ function stateFor(room, session) {
       upgrades: state.ship.upgrades
     },
     enemies: isDm ? state.enemies : state.enemies.map(e => sanitizeEnemyForPlayer(e, session.role)),
-    drones: state.drones,
+    drones: state.drones.map(drone => ({ ...droneView(drone, session), initiative: state.combatTracker.initiatives[drone.id] ?? null })),
     dronePresets: isDm ? state.dronePresets : [],
     templates: isDm ? state.templates : [],
     upgradeLibrary: isDm ? state.upgradeLibrary : [],
     orders: state.orders.filter(o => isDm || session.role === 'captain' || o.toSession === session.id || o.toRole === session.role),
-    log: state.log.slice(-100)
+    log: state.log.slice(-100),
+    combat: {
+      round: state.combatTracker.round,
+      activeCombatantId: state.combatTracker.activeCombatantId,
+      enforceDroneTurns: state.combatTracker.enforceDroneTurns
+    }
   };
   if (isDm) {
     base.ship.hull = hull;
@@ -546,7 +567,9 @@ function normalizeDrone(raw = {}, existing) {
     max,
     ac: clamp(Math.floor(Number(raw.ac ?? existing?.ac ?? 15)), 0, 99),
     notes: text(raw.notes ?? existing?.notes ?? '', 500),
-    weapons
+    weapons,
+    controllerSessionId: text(raw.controllerSessionId ?? existing?.controllerSessionId ?? '', 100) || null,
+    controllerName: text(raw.controllerName ?? existing?.controllerName ?? '', 60) || null
   };
 }
 
@@ -555,6 +578,8 @@ function normalizeDronePreset(raw = {}, existing) {
   const preset = normalizeDrone(source);
   preset.id = existing?.id || text(raw.id, 100) || id('drone-preset');
   preset.name = text(raw.name ?? source.name ?? existing?.name, 60) || 'Allied Drone Preset';
+  preset.controllerSessionId = null;
+  preset.controllerName = null;
   return preset;
 }
 
@@ -600,7 +625,8 @@ function normalizeCombatTracker(raw = {}, enemies = [], drones = []) {
     activeCombatantId,
     initiatives,
     lastEnemyRoll,
-    lastDroneRoll
+    lastDroneRoll,
+    enforceDroneTurns: Boolean(raw.enforceDroneTurns)
   };
 }
 
@@ -653,6 +679,14 @@ function handleAction(room, session, type, payload = {}) {
       if (session.role === 'dm') throw new Error('The DM role cannot be changed.');
       const role = text(payload.role, 20).toLowerCase();
       if (!ROLES.includes(role)) throw new Error('Invalid role.');
+      if (role !== 'drone_controller') {
+        for (const drone of state.drones) {
+          if (drone.controllerSessionId === session.id) {
+            drone.controllerSessionId = null;
+            drone.controllerName = null;
+          }
+        }
+      }
       session.role = role;
       log(room, `${session.name} changed role to ${role}.`);
       break;
@@ -1009,6 +1043,12 @@ function handleAction(room, session, type, payload = {}) {
       log(room, 'DM reset the combat tracker.');
       break;
     }
+    case 'dmSetDroneTurnEnforcement': {
+      requireDm(session);
+      state.combatTracker.enforceDroneTurns = Boolean(payload.value);
+      log(room, `DM ${state.combatTracker.enforceDroneTurns ? 'enabled' : 'disabled'} Drone Controller turn enforcement.`);
+      break;
+    }
     case 'dmAddDrone': {
       requireDm(session);
       const drone = normalizeDrone(payload.drone || {});
@@ -1035,6 +1075,72 @@ function handleAction(room, session, type, payload = {}) {
       log(room, `DM removed allied drone ${drone.name}.`);
       break;
     }
+    case 'dmAssignDroneController': {
+      requireDm(session);
+      const drone = state.drones.find(item => item.id === payload.droneId);
+      if (!drone) throw new Error('Drone not found.');
+      const controllerSessionId = text(payload.sessionId, 100);
+      if (!controllerSessionId) {
+        drone.controllerSessionId = null;
+        drone.controllerName = null;
+        log(room, `DM unassigned the controller for ${drone.name}.`);
+        break;
+      }
+      const controller = room.sessions.get(controllerSessionId);
+      if (!controller || controller.role !== 'drone_controller') throw new Error('Select a player at the Drone Controller station.');
+      for (const other of state.drones) {
+        if (other.controllerSessionId === controller.id) {
+          other.controllerSessionId = null;
+          other.controllerName = null;
+        }
+      }
+      drone.controllerSessionId = controller.id;
+      drone.controllerName = controller.name;
+      log(room, `DM assigned ${controller.name} to control ${drone.name}.`);
+      break;
+    }
+    case 'droneAttack': {
+      const drone = state.drones.find(item => item.id === payload.droneId);
+      if (!drone) throw new Error('Drone not found.');
+      if (!canControlDrone(session, drone)) throw new Error('You are not assigned to control this drone.');
+      if (Number(drone.current) <= 0) throw new Error('This drone is destroyed.');
+      enforceDroneTurn(state, session, drone);
+      const weapon = drone.weapons.find(item => item.id === payload.weaponId);
+      if (!weapon) throw new Error('Drone weapon not found.');
+      if (weapon.status === 'Destroyed') throw new Error('This drone weapon is destroyed.');
+      if (Number(weapon.ammo || 0) <= 0) throw new Error('This drone weapon has no loaded ammunition.');
+      const enemy = state.enemies.find(item => item.id === payload.enemyId);
+      if (!enemy) throw new Error('Enemy not found.');
+      const rolledDamage = Math.max(0, Math.floor(Number(payload.damage)));
+      if (!rolledDamage) throw new Error('Enter the rolled damage.');
+      weapon.ammo = Math.max(0, Number(weapon.ammo || 0) - 1);
+      const damageBonus = weaponUpgradeSums(weapon).damage;
+      const totalDamage = Math.max(0, rolledDamage + damageBonus);
+      const result = applyDamage(enemy, totalDamage, false);
+      log(room, `${session.name} controlled ${drone.name} and fired ${weapon.name} at ${enemy.name}; random hit: ${result.systemName}; ${rolledDamage} rolled ${damageBonus >= 0 ? '+' : ''}${damageBonus} bonus = ${totalDamage}; ${result.shieldDamage} shield / ${result.systemDamage} system damage.`);
+      break;
+    }
+    case 'droneReload': {
+      const drone = state.drones.find(item => item.id === payload.droneId);
+      if (!drone) throw new Error('Drone not found.');
+      if (!canControlDrone(session, drone)) throw new Error('You are not assigned to control this drone.');
+      if (Number(drone.current) <= 0) throw new Error('This drone is destroyed.');
+      enforceDroneTurn(state, session, drone);
+      const weapon = drone.weapons.find(item => item.id === payload.weaponId);
+      if (!weapon) throw new Error('Drone weapon not found.');
+      if (weapon.status === 'Destroyed') throw new Error('This drone weapon is destroyed.');
+      const maximum = Math.max(0, Number(weapon.baseMaxAmmo || 0));
+      const loaded = Math.min(Math.max(0, Number(weapon.ammo || 0)), maximum);
+      const reserve = Math.max(0, Number(weapon.reserveAmmo || 0));
+      const needed = Math.max(0, maximum - loaded);
+      if (!needed) throw new Error(`${weapon.name} is already fully loaded.`);
+      if (!reserve) throw new Error(`${weapon.name} has no reserve ammunition remaining.`);
+      const transferred = Math.min(needed, reserve);
+      weapon.ammo = loaded + transferred;
+      weapon.reserveAmmo = reserve - transferred;
+      log(room, `${session.name} reloaded ${drone.name}'s ${weapon.name}: ${transferred} round${transferred === 1 ? '' : 's'} moved from reserve (${weapon.reserveAmmo} remaining).`);
+      break;
+    }
     case 'dmUpsertDroneWeapon': {
       requireDm(session);
       const drone = state.drones.find(item => item.id === payload.droneId);
@@ -1056,7 +1162,7 @@ function handleAction(room, session, type, payload = {}) {
       requireDm(session);
       const drone = state.drones.find(item => item.id === payload.droneId);
       if (!drone) throw new Error('Drone not found.');
-      const preset = normalizeDronePreset({ ...drone, id: undefined, name: text(payload.name, 60) || drone.name });
+      const preset = normalizeDronePreset({ ...drone, id: undefined, name: text(payload.name, 60) || drone.name, controllerSessionId: null, controllerName: null });
       state.dronePresets.push(preset);
       log(room, `DM saved allied drone preset ${preset.name}.`);
       break;
@@ -1065,7 +1171,7 @@ function handleAction(room, session, type, payload = {}) {
       requireDm(session);
       const preset = state.dronePresets.find(item => item.id === payload.presetId);
       if (!preset) throw new Error('Drone preset not found.');
-      const drone = normalizeDrone({ ...preset, id: undefined, name: text(payload.name, 60) || preset.name });
+      const drone = normalizeDrone({ ...preset, id: undefined, name: text(payload.name, 60) || preset.name, controllerSessionId: null, controllerName: null });
       state.drones.push(drone);
       log(room, `DM deployed allied drone ${drone.name} from a preset.`);
       break;
@@ -1326,7 +1432,7 @@ function createServer() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
-        if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.13.1' });
+        if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.14.1' });
 
       if (pathname === '/api/rooms' && req.method === 'POST') {
         const input = await body(req);

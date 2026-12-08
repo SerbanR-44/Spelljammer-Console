@@ -1,8 +1,19 @@
-# Spelljammer Multiplayer Console — Restored Full Build
+# Spelljammer Multiplayer Console — Full Drone Controller Build
 
-Version **6.13.1** is built directly on the complete v6.12.0 full-capacity baseline. It adds enemy deletion in the DM Workshop and Combat Tracker plus reusable drone presets without removing existing game systems, tests, or interface features.
+Version **6.14.1** is a direct integration into the complete v6.13.1 restored full-capacity baseline. It adds the player **Drone Controller** station without removing the existing game systems, tests, or interface features.
 
 ## What changed
+
+### Drone Controller station
+
+- Players can join as **Drone Controller** or switch to that station later.
+- The DM selects one deployed allied drone for each controller in **DM Workshop** or the **Drones** tab.
+- An assigned controller can see the drone's HP, AC, initiative, notes, weapons, ammunition, and weapon upgrades.
+- Controllers select an enemy ship, enter rolled damage, and fire an assigned drone weapon.
+- The server authorizes every action, consumes one loaded round, applies shields first, and randomly damages one operational enemy system.
+- Controllers can reload from that weapon's finite reserve ammunition.
+- Optional Combat Tracker turn enforcement can restrict controller attacks and reloads to the assigned drone's active turn.
+- Reassignment, unassignment, switching away from the station, or removing the drone immediately revokes player control.
 
 ### Player-side drones
 
@@ -45,6 +56,7 @@ Undisclosed data remains `CLASSIFIED`. Exact enemy Hull HP, Shield HP, and syste
 
 - Live HTTP + Server-Sent Events multiplayer rooms
 - Captain orders and role-specific stations
+- DM-assigned Drone Controller station with attacks and reloads
 - Pilot heading, speed, maneuver, firing side, and Evasive Action AC
 - Gunner target selection, firing arcs, damage, ammunition, reserves, and reloads
 - Engineer repairs, supplies, and random-system damage
@@ -59,10 +71,12 @@ Undisclosed data remains `CLASSIFIED`. Exact enemy Hull HP, Shield HP, and syste
 
 ## Verification
 
-- **57/57 automated tests passed**
+- **71/71 automated tests passed**
+- All **62** v6.13.1 regression tests were retained and updated only for the new version/schema identifiers
+- **9** focused Drone Controller integration and authorization tests were added
 - JavaScript syntax checks passed
-- Live room creation, drone creation, drone weapons, and drone initiative were smoke-tested
-- No v6.11.1 baseline file was removed; see `DRONE_UPDATE_AUDIT.md`
+- Live room creation, assignment, attacks, reloads, forged-control rejection, turn enforcement, saves, and migration were tested
+- The package was built from the complete v6.13.1 archive; see `V6.14.1_INTEGRATION_AUDIT.md`
 
 ## Run locally
 
@@ -83,4 +97,4 @@ Start command: npm start
 Health check: /api/health
 ```
 
-After deployment, completely refresh the browser or reopen the installed PWA so cache `spelljammer-v6131-restored-full` replaces earlier versions.
+After deployment, completely refresh the browser or reopen the installed PWA so cache `spelljammer-v6141-full-drone-controller` replaces earlier versions.

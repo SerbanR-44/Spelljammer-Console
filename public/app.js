@@ -8,8 +8,8 @@ const appMessage = $('#app-message');
 const networkPill = $('#network-pill');
 const tabsEl = $('#tabs');
 const contentEl = $('#tab-content');
-const SESSION_KEY = 'spelljammerSessionV6131';
-const LEGACY_SESSION_KEYS = ['spelljammerSessionV6120', 'spelljammerSessionV6111', 'spelljammerSessionV6103', 'spelljammerSessionV6102', 'spelljammerSessionV6100', 'spelljammerSessionV692', 'spelljammerSessionV691', 'spelljammerSessionV680', 'spelljammerSessionV670', 'spelljammerSessionV661', 'spelljammerSessionV641'];
+const SESSION_KEY = 'spelljammerSessionV6141';
+const LEGACY_SESSION_KEYS = ['spelljammerSessionV6131', 'spelljammerSessionV6120', 'spelljammerSessionV6111', 'spelljammerSessionV6103', 'spelljammerSessionV6102', 'spelljammerSessionV6100', 'spelljammerSessionV692', 'spelljammerSessionV691', 'spelljammerSessionV680', 'spelljammerSessionV670', 'spelljammerSessionV661', 'spelljammerSessionV641'];
 
 let session = null;
 let state = null;
@@ -18,10 +18,10 @@ let activeTab = 'overview';
 let requestInFlight = false;
 
 const TAB_LABELS = {
-  overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
+  overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
 };
 
-const TAB_ICONS = { overview:'◈', bridge:'⌁', pilot:'⌖', gunner:'⊹', engineer:'⬡', lookout:'◉', enemies:'◆', drones:'✣', 'drone-presets':'▤', combat:'⚔', workshop:'⚙', library:'◇', templates:'▦', saves:'⇩', log:'≡' };
+const TAB_ICONS = { overview:'◈', bridge:'⌁', pilot:'⌖', gunner:'⊹', engineer:'⬡', lookout:'◉', 'drone-controller':'◈', enemies:'◆', drones:'✣', 'drone-presets':'▤', combat:'⚔', workshop:'⚙', library:'◇', templates:'▦', saves:'⇩', log:'≡' };
 
 const TAB_DESCRIPTIONS = {
   overview: 'Live ship status, crew presence, weapons, and your assigned orders.',
@@ -30,6 +30,7 @@ const TAB_DESCRIPTIONS = {
   gunner: 'Choose a target, check firing solutions, and operate the weapons.',
   engineer: 'Monitor system integrity and spend supplies on repairs.',
   lookout: 'Review only the Hull, Shields, AC, systems, and weapon names the DM has disclosed.',
+  'drone-controller': 'Operate the allied drone assigned by the DM, fire its weapons, and reload from reserve ammunition.',
   enemies: 'Review vessels in the encounter and select a target.',
   drones: 'View the allied drones supporting the player crew, including HP, AC, and weapons.',
   'drone-presets': 'Save, deploy, and delete reusable allied-drone loadouts.',
@@ -148,6 +149,7 @@ function availableTabs(role) {
   if (['gunner','dm'].includes(role)) result.push('gunner');
   if (['engineer','dm'].includes(role)) result.push('engineer');
   if (['lookout','dm'].includes(role)) result.push('lookout');
+  if (['drone_controller','dm'].includes(role)) result.push('drone-controller');
   result.push('enemies');
   result.push('drones');
   if (role === 'dm') result.push('combat','workshop','library','templates','drone-presets','saves');
@@ -190,7 +192,7 @@ function armorClassCard(title = 'Player-ship Armor Class') {
 }
 
 function renderTab(tab) {
-  const renderers = { overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
+  const renderers = { overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
   return (renderers[tab] || renderOverview)();
 }
 
@@ -312,13 +314,36 @@ function renderEnemies() {
 
 function renderDrones() {
   const isDm = state.me.role === 'dm';
+  const controllers = state.players.filter(player => player.role === 'drone_controller');
   const cards = (state.drones || []).map(drone => {
     const integrity = percentageNumber(drone.current, drone.max);
     const droneCondition = drone.current <= 0 ? 'Destroyed' : integrity < 25 ? 'Critical' : integrity < 50 ? 'Heavily Damaged' : integrity < 100 ? 'Damaged' : 'Operational';
-    const weapons = (drone.weapons || []).map(weapon => `<div class="combat-detail-line"><strong>${escapeHtml(weapon.name)}</strong><span>${escapeHtml(weapon.damage)} · To Hit ${signed(weapon.toHit || 0)}</span><span>${escapeHtml(weapon.mount)} · Mag ${weapon.ammo}/${weapon.baseMaxAmmo} · Reserve ${weapon.reserveAmmo}/${weapon.baseMaxReserveAmmo}</span>${isDm ? `<div class="actions"><button class="compact" data-action="edit-drone-weapon" data-drone="${drone.id}" data-id="${weapon.id}">Edit</button><button class="compact danger" data-action="remove-drone-weapon" data-drone="${drone.id}" data-id="${weapon.id}">Remove</button></div>` : ''}</div>`).join('');
-    return `<article class="card full drone-card"><div class="combat-card-header"><div><p class="eyebrow">PLAYER SIDE · ALLIED DRONE</p><h3>${escapeHtml(drone.name)}</h3></div><div class="actions"><span class="tag ${statusClass(droneCondition)}">${escapeHtml(droneCondition)}</span>${isDm ? `<button class="compact" data-action="edit-drone" data-id="${drone.id}">Edit stats</button><button class="compact" data-action="drone-weapon" data-id="${drone.id}">Add weapon</button><button class="compact ghost" data-action="save-drone-preset" data-id="${drone.id}">Save as preset</button><button class="compact danger" data-action="remove-drone" data-id="${drone.id}">Remove drone</button>` : ''}</div></div><div class="combat-stats"><span><b>HP</b> ${drone.current}/${drone.max}</span><span><b>AC</b> ${drone.ac}</span><span><b>Weapons</b> ${drone.weapons?.length || 0}</span></div><div class="bar"><i style="width:${pct(integrity)}%"></i></div>${drone.notes ? `<p class="subtle">${escapeHtml(drone.notes)}</p>` : ''}<details open><summary>Weapons · ${drone.weapons?.length || 0}</summary><div class="combat-detail-lines">${weapons || empty('No weapons installed on this drone.')}</div></details></article>`;
+    const weapons = (drone.weapons || []).map(weapon => `<div class="combat-detail-line"><strong>${escapeHtml(weapon.name)}</strong><span>${escapeHtml(weapon.damage)} · To Hit ${signed(droneWeaponBonuses(weapon).toHit)} · Damage bonus ${signed(droneWeaponBonuses(weapon).damage)}</span><span>${escapeHtml(weapon.mount)} · Mag ${weapon.ammo}/${weapon.baseMaxAmmo} · Reserve ${weapon.reserveAmmo}/${weapon.baseMaxReserveAmmo}</span>${isDm ? `<div class="actions"><button class="compact" data-action="edit-drone-weapon" data-drone="${drone.id}" data-id="${weapon.id}">Edit</button><button class="compact danger" data-action="remove-drone-weapon" data-drone="${drone.id}" data-id="${weapon.id}">Remove</button></div>` : ''}</div>`).join('');
+    const assignment = isDm ? `<label class="controller-assignment">DM-selected controller<select data-drone-assignment="${drone.id}"><option value="">Unassigned</option>${controllers.map(player => option({value:player.id,label:player.name}, drone.controllerSessionId)).join('')}</select></label>` : `<span><b>Controller</b> ${escapeHtml(drone.controllerName || 'Unassigned')}</span>`;
+    return `<article class="card full drone-card ${drone.assignedToMe ? 'assigned-drone' : ''}"><div class="combat-card-header"><div><p class="eyebrow">PLAYER SIDE · ALLIED DRONE</p><h3>${escapeHtml(drone.name)}</h3></div><div class="actions"><span class="tag ${statusClass(droneCondition)}">${escapeHtml(droneCondition)}</span>${drone.assignedToMe ? '<span class="tag good">YOUR ASSIGNMENT</span>' : ''}${isDm ? `<button class="compact" data-action="edit-drone" data-id="${drone.id}">Edit stats</button><button class="compact" data-action="drone-weapon" data-id="${drone.id}">Add weapon</button><button class="compact ghost" data-action="save-drone-preset" data-id="${drone.id}">Save as preset</button><button class="compact danger" data-action="remove-drone" data-id="${drone.id}">Remove drone</button>` : ''}</div></div><div class="combat-stats"><span><b>HP</b> ${drone.current}/${drone.max}</span><span><b>AC</b> ${drone.ac}</span><span><b>Weapons</b> ${drone.weapons?.length || 0}</span>${isDm ? '' : assignment}</div>${isDm ? assignment : ''}<div class="bar"><i style="width:${pct(integrity)}%"></i></div>${drone.notes ? `<p class="subtle">${escapeHtml(drone.notes)}</p>` : ''}<details open><summary>Weapons · ${drone.weapons?.length || 0}</summary><div class="combat-detail-lines">${weapons || empty('No weapons installed on this drone.')}</div></details></article>`;
   }).join('');
-  return `<div class="content-grid"><article class="card full"><div class="section-heading"><div><p class="eyebrow">PLAYER-SIDE SUPPORT</p><h3>Allied drones</h3><p class="subtle">Drones are visible to every crew member and automatically join the DM Combat Tracker with their own initiative, HP, AC, and weapons.</p></div>${isDm ? '<button data-action="add-drone">Add allied drone</button>' : '<span class="tag good">CREW ASSETS</span>'}</div></article>${cards || `<article class="card full">${empty(isDm ? 'No allied drones yet. Add one to support the player crew.' : 'The crew has no allied drones in this encounter.')}</article>`}</div>`;
+  return `<div class="content-grid"><article class="card full"><div class="section-heading"><div><p class="eyebrow">PLAYER-SIDE SUPPORT</p><h3>Allied drones</h3><p class="subtle">Drones are visible to every crew member and automatically join the DM Combat Tracker. The DM can assign each deployed drone to one player at the Drone Controller station.</p></div>${isDm ? '<button data-action="add-drone">Add allied drone</button>' : '<span class="tag good">CREW ASSETS</span>'}</div></article>${cards || `<article class="card full">${empty(isDm ? 'No allied drones yet. Add one to support the player crew.' : 'The crew has no allied drones in this encounter.')}</article>`}</div>`;
+}
+
+function droneWeaponBonuses(weapon = {}) {
+  return (weapon.upgrades || []).reduce((sum, upgrade) => ({ toHit: sum.toHit + Number(upgrade.toHit || 0), damage: sum.damage + Number(upgrade.damage || 0) }), { toHit: Number(weapon.toHit || 0), damage: 0 });
+}
+
+function renderDroneController() {
+  const drone = (state.drones || []).find(item => item.assignedToMe);
+  if (!drone) return `<div class="content-grid"><article class="card full"><div class="section-heading"><div><p class="eyebrow">AWAITING DM AUTHORIZATION</p><h3>No drone assigned</h3><p class="subtle">The DM must deploy a drone and select your name as its controller. Your controls will appear here immediately.</p></div><span class="tag">STANDBY</span></div></article><article class="card full"><h3>Available allied drones</h3>${renderDrones()}</article></div>`;
+  const combat = state.combat || {activeCombatantId:null,enforceDroneTurns:false};
+  const active = combat.activeCombatantId === drone.id;
+  const turnBlocked = combat.enforceDroneTurns && combat.activeCombatantId && !active;
+  const integrity = percentageNumber(drone.current, drone.max);
+  const destroyed = Number(drone.current) <= 0;
+  const weapons = (drone.weapons || []).map(weapon => {
+    const bonus = droneWeaponBonuses(weapon);
+    const canReload = !destroyed && !turnBlocked && weapon.status !== 'Destroyed' && Number(weapon.ammo || 0) < Number(weapon.baseMaxAmmo || 0) && Number(weapon.reserveAmmo || 0) > 0;
+    return `<div class="system"><div class="row"><strong>${escapeHtml(weapon.name)}</strong><span class="tag ${weapon.status === 'Destroyed' ? 'bad' : 'good'}">${escapeHtml(weapon.status)}</span></div><div class="subtle">${escapeHtml(weapon.damage)} · To Hit ${signed(bonus.toHit)} · Damage bonus ${signed(bonus.damage)}</div><div class="subtle">Magazine ${weapon.ammo}/${weapon.baseMaxAmmo} · Reserve ${weapon.reserveAmmo}/${weapon.baseMaxReserveAmmo}</div><button class="ghost" data-action="drone-reload" data-id="${weapon.id}" data-drone="${drone.id}" ${canReload ? '' : 'disabled'}>Reload from reserve</button></div>`;
+  }).join('');
+  const usableWeapons = (drone.weapons || []).filter(weapon => weapon.status !== 'Destroyed' && Number(weapon.ammo || 0) > 0);
+  return `<div class="content-grid"><article class="card full assigned-drone ${active ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">DM-ASSIGNED CONTROL LINK</p><h3>${escapeHtml(drone.name)}</h3></div><span class="tag ${destroyed ? 'bad' : active ? 'good' : ''}">${destroyed ? 'DESTROYED' : active ? 'ACTIVE TURN' : turnBlocked ? 'STANDBY' : 'READY'}</span></div><div class="combat-stats"><span><b>HP</b> ${drone.current}/${drone.max}</span><span><b>AC</b> ${drone.ac}</span><span><b>Initiative</b> ${drone.initiative ?? '—'}</span><span><b>Integrity</b> ${integrity}%</span></div><div class="bar"><i style="width:${pct(integrity)}%"></i></div>${drone.notes ? `<p class="subtle">${escapeHtml(drone.notes)}</p>` : ''}${turnBlocked ? '<p class="warning">Combat turn enforcement is active. Wait for the DM to make this drone the active combatant.</p>' : ''}</article><article class="card full"><h3>Drone weapons</h3><div class="system-grid">${weapons || empty('The assigned drone has no weapons.')}</div></article><form id="drone-attack-form" class="card full"><h3>Attack an enemy ship</h3><p class="subtle">Choose the assigned drone weapon and target. The server consumes one loaded round, applies shields first, and randomly damages one operational enemy system.</p><div class="field-grid"><label>Drone weapon<select name="weaponId" required>${usableWeapons.map(weapon => option({value:weapon.id,label:`${weapon.name} · ${weapon.ammo}/${weapon.baseMaxAmmo} loaded`}, usableWeapons[0]?.id)).join('')}</select></label><label>Enemy ship<select name="enemyId" required>${state.enemies.map(enemy => option({value:enemy.id,label:`${enemy.name} · ${enemy.condition || 'Contact'}`}, state.me.targetId)).join('')}</select></label><label>Rolled damage<input name="damage" type="number" min="1" required placeholder="Enter the rolled total" data-allow-blank="true"></label></div><button type="submit" ${destroyed || turnBlocked || !usableWeapons.length || !state.enemies.length ? 'disabled' : ''}>Fire assigned drone weapon</button></form></div>`;
 }
 
 function dronePresetCards(compact = false) {
@@ -345,6 +370,8 @@ function systemBonusText(upgrade = {}) {
 }
 
 function renderWorkshop() {
+  const droneControllers = state.players.filter(player => player.role === 'drone_controller');
+  const droneAssignments = (state.drones || []).map(drone => `<div class="list-item"><div class="row"><div><strong>${escapeHtml(drone.name)}</strong><div class="subtle">${escapeHtml(drone.controllerName || 'No controller assigned')}</div></div><span class="tag">DRONE CONTROL LINK</span></div><label>DM-selected controller<select data-drone-assignment="${drone.id}"><option value="">Unassigned</option>${droneControllers.map(player => option({value:player.id,label:`${player.name} · Drone Controller`}, drone.controllerSessionId)).join('')}</select></label></div>`).join('');
   const exactSystems = state.ship.systems.map(s => {
     const installed = (s.upgrades || []).map(upgrade => `<div class="list-item upgrade-entry"><div class="row"><strong>${escapeHtml(upgrade.name)}</strong><span class="tag">${escapeHtml(systemBonusText(upgrade))}</span></div><div class="actions"><button class="compact ghost" data-action="save-system-upgrade-preset" data-id="${upgrade.id}" data-system="${s.id}">Save to library</button><button class="compact danger" data-action="remove-system-upgrade" data-id="${upgrade.id}" data-system="${s.id}">Delete upgrade</button></div></div>`).join('');
     const controls = `<div class="list system-upgrades">${installed || empty('No system-specific upgrades installed.')}</div><p class="subtle">Base max ${s.baseMax} HP · Effective max ${s.max} HP · ${escapeHtml(systemBonusText(s.upgrade))}</p><div class="actions"><button class="compact" data-action="edit-system" data-id="${s.id}">Edit</button><button class="compact" data-action="add-system-upgrade" data-id="${s.id}">Add system upgrade</button><button class="compact ghost" data-action="open-upgrade-library">Choose saved upgrade</button><button class="compact danger" data-action="remove-system" data-id="${s.id}">Remove</button></div>`;
@@ -362,6 +389,7 @@ function renderWorkshop() {
     <article class="card"><h3>Hull & Shield AC</h3><p><strong>AC ${state.ship.ac.total}</strong></p><p class="subtle">Hull ${state.ship.ac.hullActive ? `${signed(state.ship.ac.hullBase)} base + ${signed(state.ship.ac.hullUpgrades)} upgrades` : 'OFFLINE at 0 HP'} · Shield ${state.ship.ac.shieldActive ? `${signed(state.ship.ac.shieldBase)} base + ${signed(state.ship.ac.shieldUpgrades)} upgrades` : 'OFFLINE at 0 HP'} · Ship ${signed(state.ship.ac.shipUpgrades)} · Evasion ${signed(state.ship.ac.evasion)}</p><button data-action="edit-hull-ac">Set Hull and Shield base AC</button></article>
     <article class="card"><h3>Add enemy</h3><button data-action="add-enemy">Create enemy ship</button></article>
     <article class="card"><h3>Add allied drone</h3><p class="subtle">Player-side unit with independent HP, AC, weapons, and initiative.</p><button data-action="add-drone">Create player drone</button></article>
+    <article class="card full"><div class="section-heading"><div><p class="eyebrow">DM AUTHORIZATION</p><h3>Drone control assignments</h3><p class="subtle">Only players currently at the Drone Controller station appear here. A controller can operate one DM-selected deployed drone at a time.</p></div><span class="tag">${droneControllers.length} CONTROLLER${droneControllers.length === 1 ? '' : 'S'} ONLINE</span></div><div class="list">${droneAssignments || empty('Deploy a drone, then assign a Drone Controller player.')}</div></article>
     <article class="card full"><h3>Player systems <button class="compact" data-action="add-system">Add system</button></h3><div class="system-grid">${exactSystems}</div></article>
     <article class="card wide"><h3>Player weapons <button class="compact" data-action="add-weapon">Add weapon</button></h3><p class="subtle">Add named upgrades to a weapon, remove them independently, or save them for reuse.</p><div class="list">${weapons || empty('No weapons.')}</div></article>
     <article class="card"><h3>Player upgrades <button class="compact" data-action="add-upgrade">Add upgrade</button></h3><div class="list">${upgrades || empty('No upgrades.')}</div></article>
@@ -425,7 +453,7 @@ function combatWeaponRows(weapons = [], playerShip = false) {
 }
 
 function renderCombatTracker() {
-  const tracker = state.combatTracker || {includePlayerShip:false,round:1,activeCombatantId:null,initiatives:{},lastEnemyRoll:null,lastDroneRoll:null};
+  const tracker = state.combatTracker || {includePlayerShip:false,round:1,activeCombatantId:null,initiatives:{},lastEnemyRoll:null,lastDroneRoll:null,enforceDroneTurns:false};
   const combatants = state.enemies.map(enemy => ({id:enemy.id,name:enemy.name,kind:'enemy',enemy}));
   for (const drone of state.drones || []) combatants.push({id:drone.id,name:drone.name,kind:'drone',drone});
   if (tracker.includePlayerShip) combatants.push({id:'player-ship',name:state.ship.name,kind:'player'});
@@ -439,7 +467,7 @@ function renderCombatTracker() {
     }
     if (combatant.kind === 'drone') {
       const drone = combatant.drone;
-      return `<article class="card full combat-card drone-combatant ${isActive ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">PLAYER SIDE · ALLIED DRONE</p><h3>${escapeHtml(drone.name)}</h3></div><div class="actions"><span class="tag ${isActive ? 'good' : ''}">${isActive ? 'ACTIVE TURN' : `Initiative ${initiative}`}</span><button class="compact" data-action="set-combat-initiative" data-id="${drone.id}">Set initiative</button><button class="compact ghost" data-action="set-active-combatant" data-id="${drone.id}">Make active</button><button class="compact ghost" data-action="save-drone-preset" data-id="${drone.id}">Save preset</button><button class="compact danger" data-action="remove-drone" data-id="${drone.id}">Remove drone</button></div></div><div class="combat-stats"><span><b>HP</b> ${drone.current}/${drone.max}</span><span><b>AC</b> ${drone.ac}</span><span><b>Side</b> Players</span></div>${drone.notes ? `<p class="subtle">${escapeHtml(drone.notes)}</p>` : ''}<details open><summary>Weapons · ${drone.weapons.length}</summary><div class="combat-detail-lines">${combatWeaponRows(drone.weapons)}</div></details></article>`;
+      return `<article class="card full combat-card drone-combatant ${isActive ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">PLAYER SIDE · ALLIED DRONE</p><h3>${escapeHtml(drone.name)}</h3></div><div class="actions"><span class="tag ${isActive ? 'good' : ''}">${isActive ? 'ACTIVE TURN' : `Initiative ${initiative}`}</span><button class="compact" data-action="set-combat-initiative" data-id="${drone.id}">Set initiative</button><button class="compact ghost" data-action="set-active-combatant" data-id="${drone.id}">Make active</button><button class="compact ghost" data-action="save-drone-preset" data-id="${drone.id}">Save preset</button><button class="compact danger" data-action="remove-drone" data-id="${drone.id}">Remove drone</button></div></div><div class="combat-stats"><span><b>HP</b> ${drone.current}/${drone.max}</span><span><b>AC</b> ${drone.ac}</span><span><b>Side</b> Players</span><span><b>Controller</b> ${escapeHtml(drone.controllerName || 'Unassigned')}</span></div>${drone.notes ? `<p class="subtle">${escapeHtml(drone.notes)}</p>` : ''}<details open><summary>Weapons · ${drone.weapons.length}</summary><div class="combat-detail-lines">${combatWeaponRows(drone.weapons)}</div></details></article>`;
     }
     const enemy = combatant.enemy;
     const hull = enemy.systems.reduce((total, system) => total + Number(system.current || 0), 0);
@@ -448,7 +476,7 @@ function renderCombatTracker() {
   }).join('');
   const rollSummary = tracker.lastEnemyRoll?.rolls?.length ? tracker.lastEnemyRoll.rolls.map(roll => `${escapeHtml(roll.name)}: <b>${roll.total}</b>`).join(' · ') : 'No enemy initiatives rolled yet.';
   const droneRollSummary = tracker.lastDroneRoll?.rolls?.length ? tracker.lastDroneRoll.rolls.map(roll => `${escapeHtml(roll.name)}: <b>${roll.total}</b>`).join(' · ') : 'No allied drone initiatives rolled yet.';
-  return `<div class="content-grid"><article class="card full combat-toolbar"><div><p class="eyebrow">DM ONLY</p><h3>Combat Tracker · Round ${tracker.round}</h3><p class="subtle">Every encounter enemy appears automatically with exact stats and weapons, and every player-side drone appears automatically as an allied combatant. Add the player ship when it joins the initiative order.</p></div><div class="actions"><button data-action="roll-enemy-initiatives" ${state.enemies.length ? '' : 'disabled'}>Roll all enemy initiatives</button><button data-action="roll-drone-initiatives" ${(state.drones || []).length ? '' : 'disabled'}>Roll all drone initiatives</button><button data-action="toggle-player-combatant" data-include="true" ${tracker.includePlayerShip ? 'disabled' : ''}>Add player ship</button><button data-action="advance-combat-turn" ${combatants.length ? '' : 'disabled'}>Next turn</button><button class="ghost" data-action="reset-combat-tracker">Reset tracker</button><button class="ghost" data-action="open-drone-presets">Drone Presets</button></div><p class="subtle combat-roll-summary"><b>Enemies:</b> ${rollSummary}</p><p class="subtle combat-roll-summary"><b>Drones:</b> ${droneRollSummary}</p><div class="active-turn-banner"><small>CURRENT TURN</small><strong>${active ? escapeHtml(active.name) : 'Not started'}</strong></div></article>${cards || `<article class="card full">${empty('No combatants yet. Add an enemy, add an allied drone, or add the player ship here.')}</article>`}<article class="card full"><div class="section-heading"><div><p class="eyebrow">QUICK DEPLOY</p><h3>Drone Presets</h3><p class="subtle">Deploy or delete saved drones without leaving the Combat Tracker.</p></div></div><div class="list">${dronePresetCards(true)}</div></article></div>`;
+  return `<div class="content-grid"><article class="card full combat-toolbar"><div><p class="eyebrow">DM ONLY</p><h3>Combat Tracker · Round ${tracker.round}</h3><p class="subtle">Every encounter enemy appears automatically with exact stats and weapons, and every player-side drone appears automatically as an allied combatant. Add the player ship when it joins the initiative order.</p></div><div class="actions"><button data-action="roll-enemy-initiatives" ${state.enemies.length ? '' : 'disabled'}>Roll all enemy initiatives</button><button data-action="roll-drone-initiatives" ${(state.drones || []).length ? '' : 'disabled'}>Roll all drone initiatives</button><button data-action="toggle-drone-turn-enforcement" data-value="${tracker.enforceDroneTurns ? 'false' : 'true'}">${tracker.enforceDroneTurns ? 'Disable' : 'Enable'} Drone Controller turn enforcement</button><button data-action="toggle-player-combatant" data-include="true" ${tracker.includePlayerShip ? 'disabled' : ''}>Add player ship</button><button data-action="advance-combat-turn" ${combatants.length ? '' : 'disabled'}>Next turn</button><button class="ghost" data-action="reset-combat-tracker">Reset tracker</button><button class="ghost" data-action="open-drone-presets">Drone Presets</button></div><p class="subtle combat-roll-summary"><b>Enemies:</b> ${rollSummary}</p><p class="subtle combat-roll-summary"><b>Drones:</b> ${droneRollSummary}</p><p class="subtle"><b>Drone turns:</b> ${tracker.enforceDroneTurns ? 'Enforced — assigned players can attack or reload only on their drone turn.' : 'Open — assigned players can operate their drone at any time.'}</p><div class="active-turn-banner"><small>CURRENT TURN</small><strong>${active ? escapeHtml(active.name) : 'Not started'}</strong></div></article>${cards || `<article class="card full">${empty('No combatants yet. Add an enemy, add an allied drone, or add the player ship here.')}</article>`}<article class="card full"><div class="section-heading"><div><p class="eyebrow">QUICK DEPLOY</p><h3>Drone Presets</h3><p class="subtle">Deploy or delete saved drones without leaving the Combat Tracker.</p></div></div><div class="list">${dronePresetCards(true)}</div></article></div>`;
 }
 
 function renderSaves() {
@@ -651,12 +679,18 @@ contentEl.addEventListener('submit', async event => {
     await action('pilotUpdate', data);
   }
   if (event.target.id === 'order-form') await action('captainOrder', Object.fromEntries(new FormData(event.target)));
+  if (event.target.id === 'drone-attack-form') {
+    const data = Object.fromEntries(new FormData(event.target));
+    const drone = (state.drones || []).find(item => item.assignedToMe);
+    if (drone) await action('droneAttack', { droneId: drone.id, weaponId: data.weaponId, enemyId: data.enemyId, damage: Number(data.damage) });
+  }
 });
 
 contentEl.addEventListener('change', async event => {
   const input = event.target;
   if (input.matches('[data-reveal]')) await action('dmSetReveal', { enemyId: input.dataset.enemy, field: input.dataset.reveal, value: input.checked });
   if (input.matches('[data-reveal-system]')) await action('dmSetReveal', { enemyId: input.dataset.enemy, field: 'system', systemId: input.dataset.revealSystem, value: input.checked });
+  if (input.matches('[data-drone-assignment]')) await action('dmAssignDroneController', { droneId: input.dataset.droneAssignment, sessionId: input.value });
   if (input.id === 'save-file-input' && input.files[0]) {
     try {
       const parsed = JSON.parse(await input.files[0].text());
@@ -772,6 +806,7 @@ contentEl.addEventListener('click', async event => {
   if (kind === 'toggle-player-combatant') await action('dmTogglePlayerCombatant',{include:button.dataset.include === 'true'});
   if (kind === 'roll-enemy-initiatives') await action('dmRollEnemyInitiatives');
   if (kind === 'roll-drone-initiatives') await action('dmRollDroneInitiatives');
+  if (kind === 'toggle-drone-turn-enforcement') await action('dmSetDroneTurnEnforcement',{value:button.dataset.value === 'true'});
   if (kind === 'set-combat-initiative') {
     const initiatives = state.combatTracker?.initiatives || {};
     const current = Object.hasOwn(initiatives, id) ? initiatives[id] : '';
@@ -784,6 +819,7 @@ contentEl.addEventListener('click', async event => {
   if (kind === 'add-drone') { const drone=await droneEditor(); if(drone) await action('dmAddDrone',{drone}); }
   if (kind === 'edit-drone') { const drone=(state.drones||[]).find(item=>item.id===id); const update=await droneEditor(drone); if(update) await action('dmUpdateDrone',{drone:update}); }
   if (kind === 'remove-drone' && confirm('Remove this allied drone?')) await action('dmRemoveDrone',{droneId:id});
+  if (kind === 'drone-reload') await action('droneReload',{droneId,weaponId:id});
   if (kind === 'drone-weapon' || kind === 'edit-drone-weapon') {
     const drone=(state.drones||[]).find(item=>item.id===(droneId||id)); const weapon=drone?.weapons.find(item=>item.id===id)||{}; const edited=await weaponEditor(weapon); if(edited) await action('dmUpsertDroneWeapon',{droneId:drone.id,weapon:edited});
   }

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#060b10">
   <title>Spelljammer Command Console</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/styles.css?v=6131">
+  <link rel="stylesheet" href="/styles.css?v=6141">
 </head>
 <body>
   <div class="void-grid" aria-hidden="true"></div>
@@ -32,7 +32,7 @@
         <div class="form-heading"><p class="eyebrow">CREW ACCESS</p><h2>Board a command room</h2></div>
         <label>Display name<input id="join-player-name" autocomplete="name" placeholder="Your crew name" required maxlength="50"></label>
         <label>Room code<input id="join-code" class="code-input" autocomplete="off" autocapitalize="characters" placeholder="A7K9Q" required maxlength="5"></label>
-        <label>Station<select id="join-role"><option value="captain">Captain</option><option value="pilot">Pilot</option><option value="gunner">Gunner</option><option value="engineer">Engineer</option><option value="lookout">Lookout</option><option value="crew">Crew</option><option value="dm">DM (PIN required)</option></select></label>
+        <label>Station<select id="join-role"><option value="captain">Captain</option><option value="pilot">Pilot</option><option value="gunner">Gunner</option><option value="engineer">Engineer</option><option value="lookout">Lookout</option><option value="drone_controller">Drone Controller</option><option value="crew">Crew</option><option value="dm">DM (PIN required)</option></select></label>
         <label id="join-pin-row" class="hidden">DM PIN<input id="join-dm-pin" inputmode="numeric" maxlength="4"></label>
         <button id="join-room" class="primary wide" type="submit">Join command deck <span>→</span></button>
       </form>
@@ -45,7 +45,7 @@
         <button id="create-room" class="primary wide" type="submit">Create command room <span>✦</span></button>
         <p class="form-note">Room creation uses HTTPS and reports a visible result without waiting for the live stream.</p>
       </form>
-       <p class="version">Console v6.13.1 • Restored full build</p>
+       <p class="version">Console v6.14.1 • Full v6.13.1 integration</p>
     </section>
   </main>
 
@@ -54,7 +54,7 @@
       <div class="sidebar-brand"><div class="brand-mark small">✦</div><div><strong>VOID DECK</strong><span>Spelljammer Console</span></div></div>
       <p class="nav-section">STATION NAVIGATION</p>
       <nav id="tabs" class="tabs" aria-label="Station tabs"></nav>
-       <div class="sidebar-foot"><span>FULL BUILD · v6.13.1</span><button id="leave-room" class="text-button" type="button">Leave command room</button></div>
+      <div class="sidebar-foot"><span>FULL BUILD · v6.14.1</span><button id="leave-room" class="text-button" type="button">Leave command room</button></div>
     </aside>
 
     <section class="workspace">
@@ -72,6 +72,6 @@
     </section>
   </main>
 
-  <script src="/app.js?v=6131" defer></script>
+  <script src="/app.js?v=6141" defer></script>
 </body>
 </html>

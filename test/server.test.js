@@ -25,7 +25,7 @@ test('health endpoint reports HTTP plus SSE transport', async () => withServer(a
   assert.equal(response.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.transport, 'http+sse');
-  assert.equal(data.version, '6.13.1');
+  assert.equal(data.version, '6.14.1');
 }));
 
 test('Create command room returns immediately with a usable room and DM session', async () => withServer(async base => {
@@ -213,7 +213,7 @@ test('legacy saves gain finite reserves and new reserve fields survive save migr
   delete oldSave.ship.weapons[0].reserveAmmo;
   delete oldSave.ship.weapons[0].baseMaxReserveAmmo;
   const migrated = require('../server').migrateState(oldSave);
-  assert.equal(migrated.schemaVersion, 13);
+  assert.equal(migrated.schemaVersion, 14);
   assert.equal(migrated.ship.weapons[0].baseMaxReserveAmmo, migrated.ship.weapons[0].baseMaxAmmo * 3);
   assert.equal(migrated.ship.weapons[0].reserveAmmo, migrated.ship.weapons[0].baseMaxReserveAmmo);
   migrated.ship.upgrades.push({id:'reserve-upgrade',name:'Reserve Racks',hull:0,shields:0,toHit:0,damage:0,maxAmmo:0,reserveAmmo:4});
@@ -474,7 +474,7 @@ test('legacy saves migrate Hull, Shield, and upgrade AC defaults without data lo
   legacy.ship.upgrades.push({id:'old',name:'Old plating',hull:5,shields:4,toHit:1,damage:2,maxAmmo:1,reserveAmmo:3});
   legacy.upgradeLibrary.push({id:'old-preset',kind:'ship',name:'Old preset',hull:1,shields:2,toHit:3,damage:4,maxAmmo:5,reserveAmmo:6});
   const migrated = migrateState(JSON.parse(JSON.stringify(legacy)));
-  assert.equal(migrated.schemaVersion, 13);
+  assert.equal(migrated.schemaVersion, 14);
   assert.equal(migrated.ship.systems.find(system => system.name === 'Hull Structure').baseAc, 15);
   assert.equal(migrated.ship.shields.baseAc, 0);
   assert.equal(migrated.ship.upgrades[0].ac, 0);
@@ -500,8 +500,8 @@ test('full UI exposes Hull and Shield AC, Evasion rules, and upgrade AC fields',
   assert.match(app, /OFFLINE \(0 HP\)/);
   assert.match(app, /Evasive Action adds \+1 AC at speed 1–4 and \+2 AC at speed 5–8/);
   assert.match(app, /Armor Class bonus/);
-  assert.match(index, /Console v6\.13\.1/);
-  assert.match(worker, /spelljammer-v6131-restored-full/);
+  assert.match(index, /Console v6\.14\.1/);
+  assert.match(worker, /spelljammer-v6141-full-drone-controller/);
 });
 
 test('every default player system owns an independent upgrade list', () => {
@@ -603,7 +603,7 @@ test('saves from the smaller v6.9 data model migrate into the corrected full bui
     },
     upgradeLibrary:[{id:'preset',type:'system',name:'Saved coils',maxSpeedBonus:2}], enemies:[], templates:[], orders:[], log:[]
   });
-  assert.equal(migrated.schemaVersion, 13);
+  assert.equal(migrated.schemaVersion, 14);
   assert.equal(migrated.ship.systems[0].upgrades[0].hp, 10);
   assert.equal(migrated.ship.systems[0].upgrades[0].ac, 2);
   assert.equal(migrated.ship.weapons[0].mount, 'All');
@@ -954,4 +954,147 @@ test('full UI exposes enemy deletion and drone preset controls in the requested 
   for (const feature of ['Delete enemy ship','DM Workshop','Combat Tracker','Drone Presets','Save as preset','Deploy copy','Delete preset','dmSaveDronePreset','dmAddDronePreset','dmDeleteDronePreset']) assert.match(app,new RegExp(feature));
   assert.match(app,/data-action="remove-enemy"/);
   assert.match(app,/open-drone-presets/);
+});
+
+test('players can join and switch to the Drone Controller station', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:'{}'})).data;
+  const joined = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Radu',role:'drone_controller'})})).data;
+  assert.equal(joined.state.me.role,'drone_controller');
+  assert.ok(joined.state.roles.includes('drone_controller'));
+  const changed = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':joined.sessionId},body:JSON.stringify({type:'changeRole',payload:{role:'gunner'}})});
+  assert.equal(changed.data.state.me.role,'gunner');
+  const returned = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':joined.sessionId},body:JSON.stringify({type:'changeRole',payload:{role:'drone_controller'}})});
+  assert.equal(returned.data.state.me.role,'drone_controller');
+}));
+
+test('DM assigns one deployed drone to a Drone Controller and private session IDs stay filtered', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:'{}'})).data;
+  const dmHeaders = {'content-type':'application/json','x-session-id':created.sessionId};
+  const controller = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Controller',role:'drone_controller'})})).data;
+  let result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:dmHeaders,body:JSON.stringify({type:'dmAddDrone',payload:{drone:{name:'Wasp',current:20,max:20,ac:16}}})});
+  const droneId = result.data.state.drones[0].id;
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:dmHeaders,body:JSON.stringify({type:'dmAssignDroneController',payload:{droneId,sessionId:controller.sessionId}})});
+  assert.equal(result.data.state.drones[0].controllerSessionId,controller.sessionId);
+  assert.equal(result.data.state.drones[0].controllerName,'Controller');
+  const playerState = (await jsonFetch(`${base}/api/rooms/${created.code}/state`, {headers:{'x-session-id':controller.sessionId}})).data;
+  assert.equal(playerState.drones[0].assignedToMe,true);
+  assert.equal(playerState.drones[0].controllerName,'Controller');
+  assert.equal(playerState.drones[0].controllerSessionId,undefined);
+}));
+
+test('assigned Drone Controller attacks an enemy with server-authorized ammo, bonus, shields, and random system damage', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:'{}'})).data;
+  const dmHeaders = {'content-type':'application/json','x-session-id':created.sessionId};
+  const controller = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Radu',role:'drone_controller'})})).data;
+  const actDm = (type,payload={}) => jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:dmHeaders,body:JSON.stringify({type,payload})});
+  let result = await actDm('dmAddEnemy',{enemy:{name:'Raider',shields:{current:4,max:4},systems:[{name:'Hull',current:20,max:20}]}});
+  const enemyId = result.data.state.enemies[0].id;
+  result = await actDm('dmAddDrone',{drone:{name:'Wasp',current:20,max:20,ac:16,weapons:[{name:'Stinger',damage:'2d8',toHit:5,ammo:2,baseMaxAmmo:2,reserveAmmo:4,baseMaxReserveAmmo:4,status:'Operational',upgrades:[{name:'Focused emitter',toHit:1,damage:2}]}]}});
+  const droneId = result.data.state.drones[0].id;
+  const weaponId = result.data.state.drones[0].weapons[0].id;
+  await actDm('dmAssignDroneController',{droneId,sessionId:controller.sessionId});
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':controller.sessionId},body:JSON.stringify({type:'droneAttack',payload:{droneId,weaponId,enemyId,damage:6}})});
+  assert.equal(result.response.status,200);
+  assert.equal(result.data.state.drones[0].weapons[0].ammo,1);
+  const exact = (await jsonFetch(`${base}/api/rooms/${created.code}/state`, {headers:{'x-session-id':created.sessionId}})).data;
+  assert.equal(exact.enemies[0].shields.current,0);
+  assert.equal(exact.enemies[0].systems[0].current,16);
+  assert.match(exact.log.at(-1).text,/Radu controlled Wasp and fired Stinger/);
+  assert.match(exact.log.at(-1).text,/6 rolled \+2 bonus = 8/);
+}));
+
+test('server rejects forged drone control by another player without spending ammunition', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:'{}'})).data;
+  const dmHeaders = {'content-type':'application/json','x-session-id':created.sessionId};
+  const one = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'One',role:'drone_controller'})})).data;
+  const two = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Two',role:'drone_controller'})})).data;
+  const actDm = (type,payload={}) => jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:dmHeaders,body:JSON.stringify({type,payload})});
+  let result = await actDm('dmAddEnemy',{enemy:{name:'Target',shields:{current:0,max:0},systems:[{name:'Hull',current:10,max:10}]}});
+  const enemyId = result.data.state.enemies[0].id;
+  result = await actDm('dmAddDrone',{drone:{name:'Assigned',weapons:[{name:'Gun',ammo:1,baseMaxAmmo:1,reserveAmmo:0,baseMaxReserveAmmo:0}]}});
+  const drone = result.data.state.drones[0];
+  await actDm('dmAssignDroneController',{droneId:drone.id,sessionId:one.sessionId});
+  const denied = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':two.sessionId},body:JSON.stringify({type:'droneAttack',payload:{droneId:drone.id,weaponId:drone.weapons[0].id,enemyId,damage:3}})});
+  assert.equal(denied.response.status,400);
+  assert.match(denied.data.error,/not assigned/i);
+  const exact = (await jsonFetch(`${base}/api/rooms/${created.code}/state`, {headers:{'x-session-id':created.sessionId}})).data;
+  assert.equal(exact.drones[0].weapons[0].ammo,1);
+  assert.equal(exact.enemies[0].systems[0].current,10);
+}));
+
+test('assigned Drone Controller reloads from finite reserve and receives a partial reload', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:'{}'})).data;
+  const dmHeaders = {'content-type':'application/json','x-session-id':created.sessionId};
+  const controller = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Loader',role:'drone_controller'})})).data;
+  let result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:dmHeaders,body:JSON.stringify({type:'dmAddDrone',payload:{drone:{name:'Moth',weapons:[{name:'Repeater',ammo:0,baseMaxAmmo:4,reserveAmmo:2,baseMaxReserveAmmo:2}]}}})});
+  const drone = result.data.state.drones[0];
+  await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:dmHeaders,body:JSON.stringify({type:'dmAssignDroneController',payload:{droneId:drone.id,sessionId:controller.sessionId}})});
+  result = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':controller.sessionId},body:JSON.stringify({type:'droneReload',payload:{droneId:drone.id,weaponId:drone.weapons[0].id}})});
+  assert.equal(result.data.state.drones[0].weapons[0].ammo,2);
+  assert.equal(result.data.state.drones[0].weapons[0].reserveAmmo,0);
+  const denied = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':controller.sessionId},body:JSON.stringify({type:'droneReload',payload:{droneId:drone.id,weaponId:drone.weapons[0].id}})});
+  assert.equal(denied.response.status,400);
+  assert.match(denied.data.error,/no reserve ammunition/i);
+}));
+
+test('optional turn enforcement blocks off-turn drone actions and permits the active drone', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:'{}'})).data;
+  const dmHeaders = {'content-type':'application/json','x-session-id':created.sessionId};
+  const controller = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Controller',role:'drone_controller'})})).data;
+  const actDm = (type,payload={}) => jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:dmHeaders,body:JSON.stringify({type,payload})});
+  let result = await actDm('dmAddEnemy',{enemy:{name:'Target',shields:{current:0,max:0},systems:[{name:'Hull',current:20,max:20}]}});
+  const enemyId = result.data.state.enemies[0].id;
+  result = await actDm('dmAddDrone',{drone:{name:'Turn Drone',weapons:[{name:'Bolt',ammo:2,baseMaxAmmo:2,reserveAmmo:2,baseMaxReserveAmmo:2}]}});
+  const drone = result.data.state.drones[0];
+  await actDm('dmAssignDroneController',{droneId:drone.id,sessionId:controller.sessionId});
+  await actDm('dmTogglePlayerCombatant',{include:true});
+  await actDm('dmSetActiveCombatant',{combatantId:'player-ship'});
+  await actDm('dmSetDroneTurnEnforcement',{value:true});
+  const controllerHeaders = {'content-type':'application/json','x-session-id':controller.sessionId};
+  let attempt = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:controllerHeaders,body:JSON.stringify({type:'droneAttack',payload:{droneId:drone.id,weaponId:drone.weapons[0].id,enemyId,damage:2}})});
+  assert.equal(attempt.response.status,400);
+  assert.match(attempt.data.error,/not Turn Drone's active turn/);
+  await actDm('dmSetActiveCombatant',{combatantId:drone.id});
+  attempt = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:controllerHeaders,body:JSON.stringify({type:'droneAttack',payload:{droneId:drone.id,weaponId:drone.weapons[0].id,enemyId,damage:2}})});
+  assert.equal(attempt.response.status,200);
+  assert.equal(attempt.data.state.drones[0].weapons[0].ammo,1);
+}));
+
+test('assigning a controller moves the link and switching away clears it', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:'{}'})).data;
+  const dmHeaders = {'content-type':'application/json','x-session-id':created.sessionId};
+  const controller = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Controller',role:'drone_controller'})})).data;
+  const actDm = (type,payload={}) => jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:dmHeaders,body:JSON.stringify({type,payload})});
+  let result = await actDm('dmAddDrone',{drone:{name:'First'}});
+  const firstId = result.data.state.drones[0].id;
+  result = await actDm('dmAddDrone',{drone:{name:'Second'}});
+  const secondId = result.data.state.drones[1].id;
+  await actDm('dmAssignDroneController',{droneId:firstId,sessionId:controller.sessionId});
+  result = await actDm('dmAssignDroneController',{droneId:secondId,sessionId:controller.sessionId});
+  assert.equal(result.data.state.drones.find(drone=>drone.id===firstId).controllerSessionId,null);
+  assert.equal(result.data.state.drones.find(drone=>drone.id===secondId).controllerSessionId,controller.sessionId);
+  await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers:{'content-type':'application/json','x-session-id':controller.sessionId},body:JSON.stringify({type:'changeRole',payload:{role:'crew'}})});
+  const exact = (await jsonFetch(`${base}/api/rooms/${created.code}/state`, {headers:{'x-session-id':created.sessionId}})).data;
+  assert.equal(exact.drones.find(drone=>drone.id===secondId).controllerSessionId,null);
+}));
+
+test('drone presets clear controller assignments while campaign migration preserves deployed assignments', () => {
+  const raw = defaultState('Assignment Save');
+  raw.drones = [{id:'drone-one',name:'Assigned Drone',current:12,max:12,ac:15,controllerSessionId:'session-one',controllerName:'Radu',weapons:[]}];
+  raw.dronePresets = [{id:'preset-one',name:'Preset Drone',current:12,max:12,ac:15,controllerSessionId:'session-one',controllerName:'Radu',weapons:[]}];
+  raw.combatTracker.enforceDroneTurns = true;
+  const migrated = migrateState(raw);
+  assert.equal(migrated.drones[0].controllerSessionId,'session-one');
+  assert.equal(migrated.drones[0].controllerName,'Radu');
+  assert.equal(migrated.dronePresets[0].controllerSessionId,null);
+  assert.equal(migrated.dronePresets[0].controllerName,null);
+  assert.equal(migrated.combatTracker.enforceDroneTurns,true);
+});
+
+test('full v6.13.1 UI is retained and exposes the integrated Drone Controller controls', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  for (const feature of ['renderDroneController','DM-selected controller','Drone control assignments','Fire assigned drone weapon','droneAttack','droneReload','dmAssignDroneController','Drone Controller turn enforcement']) assert.match(app,new RegExp(feature));
+  assert.match(html,/value="drone_controller">Drone Controller/);
+  for (const retained of ['Enemy Presets','Upgrade Library','Combat Tracker','DM Workshop','Lookout']) assert.match(app,new RegExp(retained));
 });
