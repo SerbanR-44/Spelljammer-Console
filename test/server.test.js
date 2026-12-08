@@ -25,7 +25,7 @@ test('health endpoint reports HTTP plus SSE transport', async () => withServer(a
   assert.equal(response.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.transport, 'http+sse');
-  assert.equal(data.version, '6.14.1');
+  assert.equal(data.version, '6.15.0');
 }));
 
 test('Create command room returns immediately with a usable room and DM session', async () => withServer(async base => {
@@ -500,8 +500,8 @@ test('full UI exposes Hull and Shield AC, Evasion rules, and upgrade AC fields',
   assert.match(app, /OFFLINE \(0 HP\)/);
   assert.match(app, /Evasive Action adds \+1 AC at speed 1–4 and \+2 AC at speed 5–8/);
   assert.match(app, /Armor Class bonus/);
-  assert.match(index, /Console v6\.14\.1/);
-  assert.match(worker, /spelljammer-v6141-full-drone-controller/);
+  assert.match(index, /Console v6\.15\.0/);
+  assert.match(worker, /spelljammer-v6150-full-enemy-attacks/);
 });
 
 test('every default player system owns an independent upgrade list', () => {
@@ -1097,4 +1097,108 @@ test('full v6.13.1 UI is retained and exposes the integrated Drone Controller co
   for (const feature of ['renderDroneController','DM-selected controller','Drone control assignments','Fire assigned drone weapon','droneAttack','droneReload','dmAssignDroneController','Drone Controller turn enforcement']) assert.match(app,new RegExp(feature));
   assert.match(html,/value="drone_controller">Drone Controller/);
   for (const retained of ['Enemy Presets','Upgrade Library','Combat Tracker','DM Workshop','Lookout']) assert.match(app,new RegExp(retained));
+});
+
+test('DM enemy attack spends selected weapon ammo and damages player-ship shields', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'DM',shipName:'Astral Wren',dmPin:'2468'})})).data;
+  const headers = {'content-type':'application/json','x-session-id':created.sessionId};
+  const added = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers,body:JSON.stringify({type:'dmAddEnemy',payload:{enemy:{name:'Red Corsair',systems:[{name:'Hull',current:30,max:30}],weapons:[{name:'Bombard',damage:'3d10',ammo:2,baseMaxAmmo:2,reserveAmmo:4,baseMaxReserveAmmo:4,status:'Operational'}]}}})});
+  const enemy = added.data.state.enemies[0], weapon = enemy.weapons[0];
+  const fired = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers,body:JSON.stringify({type:'dmEnemyAttack',payload:{enemyId:enemy.id,weaponId:weapon.id,targetType:'player-ship',damage:12}})});
+  assert.equal(fired.response.status,200);
+  assert.equal(fired.data.state.enemies[0].weapons[0].ammo,1);
+  assert.equal(fired.data.state.ship.shields.current,88);
+  assert.match(fired.data.state.log.at(-1).text,/Red Corsair.*Bombard.*Astral Wren/);
+  assert.match(fired.data.state.log.at(-1).text,/ammo 1\/2, reserve 4\/4/);
+}));
+
+test('enemy attack overflows player shields into one random live system', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const headers = {'content-type':'application/json','x-session-id':created.sessionId};
+  await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers,body:JSON.stringify({type:'dmSetResource',payload:{resource:'shields',current:3,max:100}})});
+  const added = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {method:'POST',headers,body:JSON.stringify({type:'dmAddEnemy',payload:{enemy:{name:'Ram Ship',weapons:[{name:'Cannon',damage:'2d10',ammo:1,baseMaxAmmo:1,reserveAmmo:0,baseMaxReserveAmmo:0}]}}})});
+  const enemy=added.data.state.enemies[0], before=added.data.state.ship.hull.current;
+  const fired=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmEnemyAttack',payload:{enemyId:enemy.id,weaponId:enemy.weapons[0].id,targetType:'player-ship',damage:10}})});
+  assert.equal(fired.data.state.ship.shields.current,0);
+  assert.equal(fired.data.state.ship.hull.current,before-7);
+  assert.match(fired.data.state.log.at(-1).text,/3 shield \/ 7 system damage/);
+}));
+
+test('DM enemy attack can target an allied drone and reduce its HP directly', async () => withServer(async base => {
+  const created=(await jsonFetch(`${base}/api/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const headers={'content-type':'application/json','x-session-id':created.sessionId};
+  const drone=(await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmAddDrone',payload:{drone:{name:'Ward Drone',current:25,max:25,ac:15}}})})).data.state.drones[0];
+  const added=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmAddEnemy',payload:{enemy:{name:'Hunter',weapons:[{name:'Needler',damage:'2d6',ammo:2,baseMaxAmmo:2,reserveAmmo:3,baseMaxReserveAmmo:3}]}}})});
+  const enemy=added.data.state.enemies[0];
+  const fired=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmEnemyAttack',payload:{enemyId:enemy.id,weaponId:enemy.weapons[0].id,targetType:'drone',targetId:drone.id,damage:9}})});
+  assert.equal(fired.data.state.drones[0].current,16);
+  assert.equal(fired.data.state.enemies[0].weapons[0].ammo,1);
+  assert.match(fired.data.state.log.at(-1).text,/allied drone Ward Drone/);
+}));
+
+test('empty enemy magazine blocks attack without changing target', async () => withServer(async base => {
+  const created=(await jsonFetch(`${base}/api/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const headers={'content-type':'application/json','x-session-id':created.sessionId};
+  const added=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmAddEnemy',payload:{enemy:{name:'Dry Ship',weapons:[{name:'Dry Gun',ammo:0,baseMaxAmmo:2,reserveAmmo:2,baseMaxReserveAmmo:2}]}}})});
+  const enemy=added.data.state.enemies[0], shields=added.data.state.ship.shields.current;
+  const rejected=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmEnemyAttack',payload:{enemyId:enemy.id,weaponId:enemy.weapons[0].id,targetType:'player-ship',damage:8}})});
+  assert.equal(rejected.response.status,400);assert.match(rejected.data.error,/no loaded ammunition/);
+  const state=(await jsonFetch(`${base}/api/rooms/${created.code}/state`,{headers:{'x-session-id':created.sessionId}})).data;
+  assert.equal(state.ship.shields.current,shields);assert.equal(state.enemies[0].weapons[0].ammo,0);
+}));
+
+test('invalid enemy target is rejected before ammunition is consumed', async () => withServer(async base => {
+  const created=(await jsonFetch(`${base}/api/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const headers={'content-type':'application/json','x-session-id':created.sessionId};
+  const added=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmAddEnemy',payload:{enemy:{name:'Careful Ship',weapons:[{name:'Gun',ammo:2,baseMaxAmmo:2,reserveAmmo:0,baseMaxReserveAmmo:0}]}}})});
+  const enemy=added.data.state.enemies[0];
+  const rejected=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmEnemyAttack',payload:{enemyId:enemy.id,weaponId:enemy.weapons[0].id,targetType:'drone',targetId:'missing',damage:5}})});
+  assert.equal(rejected.response.status,400);assert.match(rejected.data.error,/Target drone not found/);
+  const state=(await jsonFetch(`${base}/api/rooms/${created.code}/state`,{headers:{'x-session-id':created.sessionId}})).data;
+  assert.equal(state.enemies[0].weapons[0].ammo,2);
+}));
+
+test('DM enemy reload transfers finite reserve and supports a partial reload', async () => withServer(async base => {
+  const created=(await jsonFetch(`${base}/api/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const headers={'content-type':'application/json','x-session-id':created.sessionId};
+  const added=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmAddEnemy',payload:{enemy:{name:'Reload Ship',weapons:[{name:'Repeater',ammo:1,baseMaxAmmo:5,reserveAmmo:2,baseMaxReserveAmmo:2}]}}})});
+  const enemy=added.data.state.enemies[0];
+  const reloaded=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmEnemyReload',payload:{enemyId:enemy.id,weaponId:enemy.weapons[0].id}})});
+  const weapon=reloaded.data.state.enemies[0].weapons[0];
+  assert.equal(weapon.ammo,3);assert.equal(weapon.reserveAmmo,0);
+  const rejected=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmEnemyReload',payload:{enemyId:enemy.id,weaponId:weapon.id}})});
+  assert.equal(rejected.response.status,400);assert.match(rejected.data.error,/no reserve ammunition/);
+}));
+
+test('crew cannot control enemy attacks or enemy reloads', async () => withServer(async base => {
+  const created=(await jsonFetch(`${base}/api/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const dmHeaders={'content-type':'application/json','x-session-id':created.sessionId};
+  const added=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers:dmHeaders,body:JSON.stringify({type:'dmAddEnemy',payload:{enemy:{name:'Locked Ship',weapons:[{name:'Locked Gun',ammo:1,baseMaxAmmo:2,reserveAmmo:1,baseMaxReserveAmmo:1}]}}})});
+  const enemy=added.data.state.enemies[0];
+  const crew=(await jsonFetch(`${base}/api/rooms/${created.code}/join`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Crew',role:'gunner'})})).data;
+  const crewHeaders={'content-type':'application/json','x-session-id':crew.sessionId};
+  for (const body of [
+    {type:'dmEnemyAttack',payload:{enemyId:enemy.id,weaponId:enemy.weapons[0].id,targetType:'player-ship',damage:4}},
+    {type:'dmEnemyReload',payload:{enemyId:enemy.id,weaponId:enemy.weapons[0].id}}
+  ]) {
+    const result=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers:crewHeaders,body:JSON.stringify(body)});
+    assert.equal(result.response.status,400);assert.match(result.data.error,/DM access required/);
+  }
+}));
+
+test('enemy ship and weapon damage upgrades apply once to enemy attack', async () => withServer(async base => {
+  const created=(await jsonFetch(`${base}/api/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const headers={'content-type':'application/json','x-session-id':created.sessionId};
+  const added=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmAddEnemy',payload:{enemy:{name:'Upgraded Ship',upgrades:[{name:'Ship amplifier',damage:3}],weapons:[{name:'Boosted Gun',ammo:1,baseMaxAmmo:1,reserveAmmo:0,baseMaxReserveAmmo:0,upgrades:[{name:'Weapon amplifier',damage:2}]}]}}})});
+  const enemy=added.data.state.enemies[0];
+  const fired=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers,body:JSON.stringify({type:'dmEnemyAttack',payload:{enemyId:enemy.id,weaponId:enemy.weapons[0].id,targetType:'player-ship',damage:10}})});
+  assert.equal(fired.data.state.ship.shields.current,85);
+  assert.match(fired.data.state.log.at(-1).text,/10 rolled \+5 bonus = 15/);
+}));
+
+test('full Combat Tracker UI exposes enemy target, fire, reload, and ammunition controls', () => {
+  const app=fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8');
+  const css=fs.readFileSync(path.join(__dirname,'../public/styles.css'),'utf8');
+  for (const feature of ['enemyAttackControls','Attack a player-side target','Fire selected weapon','dmEnemyAttack','dmEnemyReload','Player-side target','Rolled damage']) assert.match(app,new RegExp(feature));
+  for (const selector of ['.enemy-attack-panel','.enemy-attack-form','.enemy-reload-actions']) assert.match(css,new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
 });

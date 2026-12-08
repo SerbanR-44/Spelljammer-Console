@@ -452,6 +452,20 @@ function combatWeaponRows(weapons = [], playerShip = false) {
   }).join('') || empty('No weapons installed.');
 }
 
+function enemyAttackControls(enemy) {
+  const liveDrones = (state.drones || []).filter(drone => Number(drone.current) > 0);
+  const targets = [
+    { value: 'player-ship', label: `${state.ship.name} · Player ship` },
+    ...liveDrones.map(drone => ({ value: `drone:${drone.id}`, label: `${drone.name} · Allied drone ${drone.current}/${drone.max} HP` }))
+  ];
+  const weapons = (enemy.weapons || []).map(weapon => ({
+    value: weapon.id,
+    label: `${weapon.name} · ${weapon.damage} · Mag ${weapon.ammo}/${weapon.baseMaxAmmo} · Reserve ${weapon.reserveAmmo}/${weapon.baseMaxReserveAmmo}`
+  }));
+  const reloads = (enemy.weapons || []).map(weapon => `<button type="button" class="compact ghost" data-action="enemy-reload" data-enemy="${enemy.id}" data-id="${weapon.id}" ${Number(weapon.ammo) >= Number(weapon.baseMaxAmmo) || Number(weapon.reserveAmmo) <= 0 || weapon.status === 'Destroyed' ? 'disabled' : ''}>Reload ${escapeHtml(weapon.name)}</button>`).join('');
+  return `<section class="enemy-attack-panel"><div><p class="eyebrow">DM ENEMY CONTROL</p><h4>Attack a player-side target</h4><p class="subtle">Choose this enemy's weapon and a target. Firing consumes one loaded round; player-ship shields absorb damage first, while drones lose HP directly.</p></div><form class="enemy-attack-form" data-enemy="${enemy.id}"><label>Enemy weapon<select name="weaponId" required><option value="">Select weapon…</option>${weapons.map(item => option(item, '')).join('')}</select></label><label>Player-side target<select name="target" required>${targets.map(item => option(item, '')).join('')}</select></label><label>Rolled damage<input class="quick-number" name="damage" type="number" min="1" placeholder="Enter total" data-allow-blank="true" required></label><button type="submit" ${weapons.length ? '' : 'disabled'}>Fire selected weapon</button></form><div class="actions enemy-reload-actions">${reloads || '<span class="subtle">This enemy has no weapons to reload.</span>'}</div></section>`;
+}
+
 function renderCombatTracker() {
   const tracker = state.combatTracker || {includePlayerShip:false,round:1,activeCombatantId:null,initiatives:{},lastEnemyRoll:null,lastDroneRoll:null,enforceDroneTurns:false};
   const combatants = state.enemies.map(enemy => ({id:enemy.id,name:enemy.name,kind:'enemy',enemy}));
@@ -472,7 +486,7 @@ function renderCombatTracker() {
     const enemy = combatant.enemy;
     const hull = enemy.systems.reduce((total, system) => total + Number(system.current || 0), 0);
     const maxHull = enemy.systems.reduce((total, system) => total + Number(system.max || 0), 0);
-    return `<article class="card full combat-card ${isActive ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">ENEMY SHIP</p><h3>${escapeHtml(enemy.name)}</h3></div><div class="actions"><span class="tag ${isActive ? 'good' : ''}">${isActive ? 'ACTIVE TURN' : `Initiative ${initiative}`}</span><button class="compact" data-action="set-combat-initiative" data-id="${enemy.id}">Set initiative</button><button class="compact ghost" data-action="set-active-combatant" data-id="${enemy.id}">Make active</button><button class="compact danger" data-action="remove-enemy" data-id="${enemy.id}">Delete enemy ship</button></div></div><div class="combat-stats"><span><b>Hull</b> ${hull}/${maxHull}</span><span><b>Shields</b> ${enemy.shields.current}/${enemy.shields.max}</span><span><b>AC</b> ${enemy.ac}</span><span><b>Range</b> ${escapeHtml(enemy.range)}</span><span><b>Threat</b> ${escapeHtml(enemy.threat)}</span></div>${enemy.notes ? `<p class="subtle">${escapeHtml(enemy.notes)}</p>` : ''}<details open><summary>Systems · ${enemy.systems.length}</summary><div class="combat-detail-lines">${combatSystemRows(enemy.systems)}</div></details><details open><summary>Weapons · ${enemy.weapons.length}</summary><div class="combat-detail-lines">${combatWeaponRows(enemy.weapons)}</div></details></article>`;
+    return `<article class="card full combat-card ${isActive ? 'active-combatant' : ''}"><div class="combat-card-header"><div><p class="eyebrow">ENEMY SHIP</p><h3>${escapeHtml(enemy.name)}</h3></div><div class="actions"><span class="tag ${isActive ? 'good' : ''}">${isActive ? 'ACTIVE TURN' : `Initiative ${initiative}`}</span><button class="compact" data-action="set-combat-initiative" data-id="${enemy.id}">Set initiative</button><button class="compact ghost" data-action="set-active-combatant" data-id="${enemy.id}">Make active</button><button class="compact danger" data-action="remove-enemy" data-id="${enemy.id}">Delete enemy ship</button></div></div><div class="combat-stats"><span><b>Hull</b> ${hull}/${maxHull}</span><span><b>Shields</b> ${enemy.shields.current}/${enemy.shields.max}</span><span><b>AC</b> ${enemy.ac}</span><span><b>Range</b> ${escapeHtml(enemy.range)}</span><span><b>Threat</b> ${escapeHtml(enemy.threat)}</span></div>${enemy.notes ? `<p class="subtle">${escapeHtml(enemy.notes)}</p>` : ''}<details open><summary>Systems · ${enemy.systems.length}</summary><div class="combat-detail-lines">${combatSystemRows(enemy.systems)}</div></details><details open><summary>Weapons · ${enemy.weapons.length}</summary><div class="combat-detail-lines">${combatWeaponRows(enemy.weapons)}</div></details>${enemyAttackControls(enemy)}</article>`;
   }).join('');
   const rollSummary = tracker.lastEnemyRoll?.rolls?.length ? tracker.lastEnemyRoll.rolls.map(roll => `${escapeHtml(roll.name)}: <b>${roll.total}</b>`).join(' · ') : 'No enemy initiatives rolled yet.';
   const droneRollSummary = tracker.lastDroneRoll?.rolls?.length ? tracker.lastDroneRoll.rolls.map(roll => `${escapeHtml(roll.name)}: <b>${roll.total}</b>`).join(' · ') : 'No allied drone initiatives rolled yet.';
@@ -684,6 +698,17 @@ contentEl.addEventListener('submit', async event => {
     const drone = (state.drones || []).find(item => item.assignedToMe);
     if (drone) await action('droneAttack', { droneId: drone.id, weaponId: data.weaponId, enemyId: data.enemyId, damage: Number(data.damage) });
   }
+  if (event.target.matches('.enemy-attack-form')) {
+    const data = Object.fromEntries(new FormData(event.target));
+    const [targetType, targetId = ''] = String(data.target).split(':');
+    await action('dmEnemyAttack', {
+      enemyId: event.target.dataset.enemy,
+      weaponId: data.weaponId,
+      targetType,
+      targetId,
+      damage: Number(data.damage)
+    });
+  }
 });
 
 contentEl.addEventListener('change', async event => {
@@ -715,6 +740,7 @@ contentEl.addEventListener('click', async event => {
     if (values) await action('fireWeapon', { weaponId: id, enemyId: state.me.targetId, damage: Number(values.damage) });
   }
   if (kind === 'reload') await action('reloadWeapon', { weaponId: id });
+  if (kind === 'enemy-reload') await action('dmEnemyReload', { enemyId, weaponId: id });
   if (kind === 'repair-system') await action('repairSystem', { systemId: id });
   if (kind === 'repair-hull') await action('repairHull');
   if (kind === 'order-status') await action('orderStatus', { orderId: id, status: button.dataset.status });

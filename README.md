@@ -1,6 +1,19 @@
+
+## v6.15.0 — DM enemy attacks
+
+The **DM-only Combat Tracker** now includes an **Attack a player-side target** panel on every enemy ship. The DM selects that enemy ship's weapon, chooses the player ship or a live allied drone, enters the rolled damage, and fires.
+
+- The selected enemy weapon consumes exactly **one loaded round**.
+- A weapon at **0 loaded ammunition** cannot fire.
+- **Reload** transfers rounds from that weapon's finite reserve and supports partial reloads.
+- Player-ship damage hits shields first, then a random live system.
+- Drone damage reduces that drone's HP directly.
+- Enemy ship, weapon, target, damage split, loaded ammo, and reserve ammo are written to the campaign log.
+- Target, damage, authorization, weapon status, and ammunition are all validated on the server before state changes.
+
 # Spelljammer Multiplayer Console — Full Drone Controller Build
 
-Version **6.14.1** is a direct integration into the complete v6.13.1 restored full-capacity baseline. It adds the player **Drone Controller** station without removing the existing game systems, tests, or interface features.
+Version **6.15.0** is a direct integration into the complete v6.13.1 restored full-capacity baseline. It adds the player **Drone Controller** station without removing the existing game systems, tests, or interface features.
 
 ## What changed
 

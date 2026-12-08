@@ -392,6 +392,22 @@ function applyDamage(target, amount, bypassShields = false) {
   return { original, shieldDamage, systemDamage, systemName: system?.name || 'none' };
 }
 
+function enemyWeaponStats(enemy, weapon) {
+  const shipBonuses = upgradeSums(enemy);
+  const controls = findSystem(enemy, 'weapon');
+  const systemBonuses = controls ? systemUpgradeSums(controls) : systemUpgradeSums(null);
+  const weaponBonuses = weaponUpgradeSums(weapon);
+  const maxAmmo = Math.max(0, Number(weapon.baseMaxAmmo || 0) + shipBonuses.maxAmmo + systemBonuses.maxAmmo);
+  const maxReserveAmmo = Math.max(0, Number(weapon.baseMaxReserveAmmo || 0) + shipBonuses.reserveAmmo + systemBonuses.reserveAmmo);
+  return {
+    maxAmmo,
+    ammo: Math.min(Math.max(0, Number(weapon.ammo || 0)), maxAmmo),
+    maxReserveAmmo,
+    reserveAmmo: Math.min(Math.max(0, Number(weapon.reserveAmmo || 0)), maxReserveAmmo),
+    damageBonus: shipBonuses.damage + systemBonuses.damage + weaponBonuses.damage
+  };
+}
+
 function roleAllowed(session, ...roles) {
   return session.role === 'dm' || roles.includes(session.role);
 }
@@ -1049,6 +1065,55 @@ function handleAction(room, session, type, payload = {}) {
       log(room, `DM ${state.combatTracker.enforceDroneTurns ? 'enabled' : 'disabled'} Drone Controller turn enforcement.`);
       break;
     }
+    case 'dmEnemyAttack': {
+      requireDm(session);
+      const enemy = state.enemies.find(item => item.id === payload.enemyId);
+      if (!enemy) throw new Error('Enemy ship not found.');
+      const weapon = enemy.weapons.find(item => item.id === payload.weaponId);
+      if (!weapon) throw new Error('Enemy weapon not found.');
+      if (weapon.status === 'Destroyed') throw new Error(`${weapon.name} is destroyed and cannot fire.`);
+      const stats = enemyWeaponStats(enemy, weapon);
+      if (stats.ammo <= 0) throw new Error(`${weapon.name} has no loaded ammunition. Reload it from reserve first.`);
+      const rolledDamage = Math.max(0, Math.floor(Number(payload.damage)));
+      if (!rolledDamage) throw new Error('Enter the rolled damage.');
+
+      // Validate the target before spending a round. Rejected or forged requests
+      // therefore cannot consume ammunition from the selected enemy weapon.
+      const targetType = text(payload.targetType, 20);
+      const drone = targetType === 'drone' ? state.drones.find(item => item.id === payload.targetId) : null;
+      if (targetType !== 'player-ship' && targetType !== 'drone') throw new Error('Select the player ship or an allied drone as the target.');
+      if (targetType === 'drone' && !drone) throw new Error('Target drone not found.');
+      if (drone && Number(drone.current) <= 0) throw new Error(`${drone.name} is already destroyed.`);
+
+      weapon.ammo = stats.ammo - 1;
+      const totalDamage = Math.max(0, rolledDamage + stats.damageBonus);
+      if (targetType === 'player-ship') {
+        const result = applyDamage({ shields: state.ship.shields, systems: state.ship.systems }, totalDamage, false);
+        log(room, `DM controlled ${enemy.name} and fired ${weapon.name} at ${state.ship.name}; random hit: ${result.systemName}; ${rolledDamage} rolled ${stats.damageBonus >= 0 ? '+' : ''}${stats.damageBonus} bonus = ${totalDamage}; ${result.shieldDamage} shield / ${result.systemDamage} system damage; ammo ${weapon.ammo}/${stats.maxAmmo}, reserve ${stats.reserveAmmo}/${stats.maxReserveAmmo}.`);
+      } else {
+        const applied = Math.min(Number(drone.current), totalDamage);
+        drone.current = Math.max(0, Number(drone.current) - totalDamage);
+        log(room, `DM controlled ${enemy.name} and fired ${weapon.name} at allied drone ${drone.name}; ${rolledDamage} rolled ${stats.damageBonus >= 0 ? '+' : ''}${stats.damageBonus} bonus = ${totalDamage}; ${applied} HP damage; ammo ${weapon.ammo}/${stats.maxAmmo}, reserve ${stats.reserveAmmo}/${stats.maxReserveAmmo}.`);
+      }
+      break;
+    }
+    case 'dmEnemyReload': {
+      requireDm(session);
+      const enemy = state.enemies.find(item => item.id === payload.enemyId);
+      if (!enemy) throw new Error('Enemy ship not found.');
+      const weapon = enemy.weapons.find(item => item.id === payload.weaponId);
+      if (!weapon) throw new Error('Enemy weapon not found.');
+      if (weapon.status === 'Destroyed') throw new Error(`${weapon.name} is destroyed and cannot be reloaded.`);
+      const stats = enemyWeaponStats(enemy, weapon);
+      const needed = Math.max(0, stats.maxAmmo - stats.ammo);
+      if (!needed) throw new Error(`${weapon.name} is already fully loaded.`);
+      if (stats.reserveAmmo <= 0) throw new Error(`${weapon.name} has no reserve ammunition remaining.`);
+      const transferred = Math.min(needed, stats.reserveAmmo);
+      weapon.ammo = stats.ammo + transferred;
+      weapon.reserveAmmo = stats.reserveAmmo - transferred;
+      log(room, `DM reloaded ${enemy.name}'s ${weapon.name}: ${transferred} round${transferred === 1 ? '' : 's'} moved from reserve (${weapon.reserveAmmo} remaining).`);
+      break;
+    }
     case 'dmAddDrone': {
       requireDm(session);
       const drone = normalizeDrone(payload.drone || {});
@@ -1432,7 +1497,7 @@ function createServer() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
-        if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.14.1' });
+        if (pathname === '/api/health') return json(res, 200, { ok: true, transport: 'http+sse', version: '6.15.0' });
 
       if (pathname === '/api/rooms' && req.method === 'POST') {
         const input = await body(req);
