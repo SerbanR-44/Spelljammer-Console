@@ -182,7 +182,7 @@ function renderSummary() {
     metric('HULL INTEGRITY', `${state.ship.hullPercent}%`, state.ship.hullPercent),
     metric('SHIELDS', `${state.ship.shieldPercent}%`, state.ship.shieldPercent),
     `<div class="metric"><small>ARMOR CLASS</small><strong>${state.ship.ac.total}</strong><div class="subtle">Hull ${state.ship.ac.hullActive ? signed(state.ship.ac.hullContribution) : 'OFFLINE'} · Shield ${state.ship.ac.shieldActive ? signed(state.ship.ac.shieldContribution) : 'OFFLINE'} · Ship ${signed(state.ship.ac.shipUpgrades)} · Evasion ${signed(state.ship.ac.evasion)}</div></div>`,
-    metric('HELM', `Speed ${speed} / ${state.pilot.maxSpeed}`, state.pilot.maxSpeed ? (speed/state.pilot.maxSpeed)*100 : 0),
+    `<div class="metric"><small>HELM</small><strong>Speed ${speed} / ${state.pilot.maxSpeed}</strong><div class="bar"><i style="width:${state.pilot.maxSpeed ? (speed/state.pilot.maxSpeed)*100 : 0}%"></i></div><div class="subtle" style="margin-top:7px">Fuel Status: ${Math.round(100*(state.ship.navigation?.fuel ?? 0)/Math.max(1,state.ship.navigation?.maxFuel ?? 100))}%<br>Ship Warp Speed: ${Number(state.ship.navigation?.travelSpeed ?? 12).toFixed(1)} units/day</div></div>`,
     `<div class="metric"><small>FIRING SIDE</small><strong>${escapeHtml(side)}</strong><div class="subtle">${escapeHtml(state.pilot.heading)} · ${escapeHtml(state.pilot.maneuver)}</div></div>`
   ].join('');
 }
@@ -217,7 +217,7 @@ function renderOverview() {
 function systemCard(system, buttons = '') {
   const exact = system.current !== undefined ? `${system.current}/${system.max} HP · ` : '';
   const upgrades = (system.upgrades || []).map(upgrade => `<span class="tag">${escapeHtml(upgrade.name)}</span>`).join(' ');
-  return `<div class="system"><div class="row"><h4>${escapeHtml(system.name)}</h4><span class="tag ${statusClass(system.condition)}">${escapeHtml(system.condition)}</span></div><div class="bar"><i style="width:${pct(system.percent)}%"></i></div><div class="subtle">${exact}${system.percent}% integrity</div>${system.name.toLowerCase() === 'helm' ? `<div class="subtle" style="margin-top:8px">Fuel Status: ${Math.round(100*(state.ship.navigation?.fuel ?? 0)/Math.max(1,state.ship.navigation?.maxFuel ?? 100))}% (${state.ship.navigation?.fuel ?? 0}/${state.ship.navigation?.maxFuel ?? 100})<br>Ship Warp Speed: ${Number(state.ship.navigation?.travelSpeed ?? 12).toFixed(1)} map units/day (${(Number(state.ship.navigation?.travelSpeed ?? 12)/12).toFixed(2)}×)</div>` : ''}${upgrades ? `<div class="actions system-upgrade-tags">${upgrades}</div>` : ''}${buttons}</div>`;
+  return `<div class="system"><div class="row"><h4>${escapeHtml(system.name)}</h4><span class="tag ${statusClass(system.condition)}">${escapeHtml(system.condition)}</span></div><div class="bar"><i style="width:${pct(system.percent)}%"></i></div><div class="subtle">${exact}${system.percent}% integrity</div>${upgrades ? `<div class="actions system-upgrade-tags">${upgrades}</div>` : ''}${buttons}</div>`;
 }
 
 function renderOrders(allCaptain) {
