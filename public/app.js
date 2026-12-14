@@ -18,7 +18,7 @@ let activeTab = 'overview';
 let requestInFlight = false;
 
 const TAB_LABELS = {
-  overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
+  atlas: 'Universe Explorer', overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
 };
 
 const TAB_ICONS = { overview:'◈', bridge:'⌁', pilot:'⌖', gunner:'⊹', engineer:'⬡', lookout:'◉', 'drone-controller':'◈', enemies:'◆', drones:'✣', 'drone-presets':'▤', combat:'⚔', workshop:'⚙', library:'◇', templates:'▦', saves:'⇩', log:'≡' };
@@ -143,7 +143,7 @@ function connectStream() {
 }
 
 function availableTabs(role) {
-  const result = ['overview'];
+  const result = ['overview', 'atlas'];
   if (['captain','dm'].includes(role)) result.push('bridge');
   if (['pilot','captain','dm'].includes(role)) result.push('pilot');
   if (['gunner','dm'].includes(role)) result.push('gunner');
@@ -167,6 +167,10 @@ function render() {
   const tabKeys = availableTabs(state.me.role);
   if (!tabKeys.includes(activeTab)) activeTab = 'overview';
   tabsEl.innerHTML = tabKeys.map(key => `<button type="button" data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-selected="${activeTab === key}"><span class="nav-icon" aria-hidden="true">${TAB_ICONS[key] || '•'}</span><span>${TAB_LABELS[key]}</span></button>`).join('');
+  if (activeTab === 'atlas' && document.getElementById('atlas-frame')) {
+    document.getElementById('atlas-frame').contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:state.atlas},location.origin);
+    return;
+  }
   contentEl.innerHTML = `<header class="tab-header"><div><p class="eyebrow">${escapeHtml(state.me.role)} station</p><h2>${escapeHtml(TAB_LABELS[activeTab])}</h2></div><p>${escapeHtml(TAB_DESCRIPTIONS[activeTab] || '')}</p></header>${renderTab(activeTab)}`;
 }
 
@@ -192,7 +196,7 @@ function armorClassCard(title = 'Player-ship Armor Class') {
 }
 
 function renderTab(tab) {
-  const renderers = { overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
+  const renderers = { atlas: () => `<iframe id="atlas-frame" title="Spelljammer Universe Explorer" src="/atlas.html" style="width:100%;height:900px;border:0;border-radius:12px"></iframe>`, overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
   return (renderers[tab] || renderOverview)();
 }
 
@@ -934,3 +938,16 @@ contentEl.addEventListener('click', async event => {
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 })();
+
+// Atlas bridge: ship navigation lives in the multiplayer room's server state.
+window.addEventListener('message', async event => {
+  if (event.origin !== location.origin || !session || !state || !event.data || event.data.source !== 'spelljammer-atlas') return;
+  const frame = document.getElementById('atlas-frame');
+  if (!frame || event.source !== frame.contentWindow) return;
+  if (event.data.type === 'ready') {
+    frame.contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:state.atlas},location.origin);
+  } else if (['travel','fuel','atlasUpdate'].includes(event.data.type)) {
+    const type = event.data.type === 'travel' ? 'atlasTravel' : event.data.type === 'fuel' ? 'atlasFuel' : 'atlasUpdate';
+    try { await action(type,event.data.payload); } catch (error) { console.error('Atlas navigation:',error); }
+  }
+});

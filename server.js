@@ -57,6 +57,7 @@ function defaultState(shipName = 'The Astral Wren') {
       name: text(shipName, 60) || 'The Astral Wren',
       shields: { current: 100, max: 100, baseAc: 0 },
       repairSupplies: 12,
+      navigation: { maxFuel: 100, fuel: 100, system: 0, planet: null, daysElapsed: 0 },
       systems: defaultSystems(),
       weapons: [
         { id: id('wpn'), name: 'Port Ballista', damage: '4d10', toHit: 0, mount: 'Port', ammo: 4, baseMaxAmmo: 4, reserveAmmo: 12, baseMaxReserveAmmo: 12, status: 'Operational', upgrades: [] },
@@ -64,6 +65,7 @@ function defaultState(shipName = 'The Astral Wren') {
       ],
       upgrades: []
     },
+    atlas: { systems: [], revision: 0 },
     upgradeLibrary: [],
     pilot: { speed: 0, maneuver: 'Hold Course', heading: 'N', engagementSide: 'Front' },
     enemies: [],
@@ -336,11 +338,16 @@ function stateFor(room, session) {
       hullPercent: percentage(hull.current, hull.max),
       shieldPercent: percentage(state.ship.shields.current, effectiveShieldMax(state.ship)),
       repairSupplies: state.ship.repairSupplies,
+      navigation: state.ship.navigation,
       ac: playerShipAc(state.ship, state.pilot),
       systems: state.ship.systems.map(s => systemView(s, isDm)),
       weapons: state.ship.weapons.map(w => effectiveWeapon(state.ship, w, state.pilot)),
       upgrades: state.ship.upgrades
     },
+    atlas: { revision: state.atlas?.revision || 0, systems: isDm ? (state.atlas?.systems || []) : (state.atlas?.systems || []).map(s => {
+      if (!s.revealed) return { name: 'Undiscovered', revealed: false, planets: [], locations: [], events: [] };
+      return { ...s, feature: undefined, locations: (s.locations || []).filter(l => l.revealed), events: (s.events || []).filter(e => e.revealed), planets: (s.planets || []).map(p => p.revealed ? { ...p, feature: undefined, locations: (p.locations || []).filter(l => l.revealed), events: (p.events || []).filter(e => e.revealed) } : { name: 'Undiscovered', revealed: false, locations: [], events: [] }) };
+    }) },
     enemies: isDm ? state.enemies : state.enemies.map(e => sanitizeEnemyForPlayer(e, session.role)),
     drones: state.drones.map(drone => ({ ...droneView(drone, session), initiative: state.combatTracker.initiatives[drone.id] ?? null })),
     dronePresets: isDm ? state.dronePresets : [],
@@ -649,6 +656,7 @@ function normalizeCombatTracker(raw = {}, enemies = [], drones = []) {
 function migrateState(raw, fallbackName) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid save file.');
   const fresh = defaultState(raw.ship?.name || fallbackName);
+  fresh.atlas = raw.atlas && Array.isArray(raw.atlas.systems) ? raw.atlas : fresh.atlas;
   const ship = raw.ship || {};
   const sourceShieldMax = typeof ship.shields === 'number' ? (ship.shieldsMax ?? ship.shields) : (ship.shields?.max ?? fresh.ship.shields.max);
   const sourceShieldCurrent = typeof ship.shields === 'number' ? ship.shields : (ship.shields?.current ?? fresh.ship.shields.current);
@@ -657,6 +665,7 @@ function migrateState(raw, fallbackName) {
     current: clamp(Math.floor(Number(sourceShieldCurrent)), 0, Math.max(0, Math.floor(Number(sourceShieldMax)))),
     baseAc: clamp(Math.floor(Number((typeof ship.shields === 'object' ? ship.shields?.baseAc : ship.shieldBaseAc) ?? 0)), 0, 99)
   };
+  fresh.ship.navigation = { ...fresh.ship.navigation, ...(ship.navigation || {}) };
   fresh.ship.repairSupplies = Math.max(0, Math.floor(Number(ship.repairSupplies ?? fresh.ship.repairSupplies)));
   if (Array.isArray(ship.systems) && ship.systems.length) fresh.ship.systems = ship.systems.map(s => normalizeSystem(s));
   if (Array.isArray(ship.weapons)) fresh.ship.weapons = ship.weapons.map(w => normalizeWeapon(w));
@@ -691,6 +700,41 @@ function migrateState(raw, fallbackName) {
 function handleAction(room, session, type, payload = {}) {
   const state = room.state;
   switch (type) {
+    case 'atlasUpdate': {
+      requireDm(session);
+      if (!Array.isArray(payload.systems) || payload.systems.length < 48 || payload.systems.length > 200 || JSON.stringify(payload.systems).length > 600000) throw new Error('Invalid atlas.');
+      const systems = payload.systems;
+      if (!systems.every(s => s && typeof s.name === 'string' && s.name.length <= 100 && Number.isFinite(s.x) && Number.isFinite(s.y) && s.x >= 0 && s.x <= 100 && s.y >= 0 && s.y <= 100 && Array.isArray(s.planets) && s.planets.length >= 1 && s.planets.length <= 4)) throw new Error('Invalid atlas system.');
+      state.atlas = { systems: structuredClone(systems), revision: (state.atlas?.revision || 0) + 1 };
+      break;
+    }
+    case 'atlasFuel': {
+      if (session.role !== 'dm') throw new Error('DM access required.');
+      const n = state.ship.navigation;
+      const max = Number(payload.maxFuel), fuel = Number(payload.fuel);
+      if (!Number.isFinite(max) || !Number.isFinite(fuel) || max < 1 || max > 100000 || fuel < 0 || fuel > max) throw new Error('Invalid fuel values.');
+      n.maxFuel = Math.floor(max); n.fuel = Math.floor(fuel);
+      break;
+    }
+    case 'atlasTravel': {
+      if (!roleAllowed(session, 'pilot', 'captain')) throw new Error('Pilot, Captain or DM required.');
+      const n = state.ship.navigation;
+      const system = Number(payload.system), planet = payload.planet === null ? null : Number(payload.planet);
+      const worlds = state.atlas?.systems || [];
+      if (!Number.isInteger(system) || !worlds[system] || (planet !== null && (!Number.isInteger(planet) || !worlds[system].planets[planet]))) throw new Error('Invalid destination.');
+      if (session.role !== 'dm' && (!worlds[system].revealed || (planet !== null && !worlds[system].planets[planet].revealed))) throw new Error('Destination not revealed.');
+      const from = worlds[n.system];
+      if (!from) throw new Error('Ship origin unavailable.');
+      const same = system === n.system;
+      const already = same && n.planet === planet;
+      const dist = same ? 0 : Math.hypot(from.x - worlds[system].x, from.y - worlds[system].y);
+      const days = already ? 0 : same ? 1 : Math.ceil(dist / 12) + (planet === null ? 0 : 1);
+      const cost = already ? 0 : same ? 2 : Math.ceil(dist * 0.6) + (planet === null ? 0 : 2);
+      if (cost > n.fuel) throw new Error('Not enough fuel.');
+      n.fuel -= cost; n.daysElapsed += days; n.system = system; n.planet = planet;
+      log(room, `${session.name} navigated to system ${system}, planet ${planet ?? 'orbit'} (${days} days, ${cost} fuel).`);
+      break;
+    }
     case 'changeRole': {
       if (session.role === 'dm') throw new Error('The DM role cannot be changed.');
       const role = text(payload.role, 20).toLowerCase();
