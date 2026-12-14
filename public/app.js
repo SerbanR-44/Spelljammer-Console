@@ -165,6 +165,7 @@ function render() {
   $('#my-role').textContent = state.me.role.toUpperCase();
   $('#my-name').textContent = state.me.name;
   renderSummary();
+  document.getElementById('ship-summary').style.display = activeTab === 'atlas-dm' ? 'none' : '';
   const tabKeys = availableTabs(state.me.role);
   if (!tabKeys.includes(activeTab)) activeTab = 'overview';
   tabsEl.innerHTML = tabKeys.map(key => `<button type="button" data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-selected="${activeTab === key}"><span class="nav-icon" aria-hidden="true">${TAB_ICONS[key] || '•'}</span><span>${TAB_LABELS[key]}</span></button>`).join('');
