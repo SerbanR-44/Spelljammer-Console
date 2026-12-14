@@ -18,7 +18,7 @@ let activeTab = 'overview';
 let requestInFlight = false;
 
 const TAB_LABELS = {
-  atlas: 'Player Universe Map', 'atlas-dm': 'DM Universe Map', overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
+  'atlas-dm': 'DM Universe Map', overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
 };
 
 const TAB_ICONS = { overview:'◈', bridge:'⌁', pilot:'⌖', gunner:'⊹', engineer:'⬡', lookout:'◉', 'drone-controller':'◈', enemies:'◆', drones:'✣', 'drone-presets':'▤', combat:'⚔', workshop:'⚙', library:'◇', templates:'▦', saves:'⇩', log:'≡' };
@@ -143,7 +143,7 @@ function connectStream() {
 }
 
 function availableTabs(role) {
-  const result = ['overview', 'atlas'];
+  const result = ['overview'];
   if(role==='dm')result.push('atlas-dm');
   if (['captain','dm'].includes(role)) result.push('bridge');
   if (['pilot','captain','dm'].includes(role)) result.push('pilot');
@@ -168,8 +168,8 @@ function render() {
   const tabKeys = availableTabs(state.me.role);
   if (!tabKeys.includes(activeTab)) activeTab = 'overview';
   tabsEl.innerHTML = tabKeys.map(key => `<button type="button" data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-selected="${activeTab === key}"><span class="nav-icon" aria-hidden="true">${TAB_ICONS[key] || '•'}</span><span>${TAB_LABELS[key]}</span></button>`).join('');
-  if (['atlas','atlas-dm'].includes(activeTab) && document.getElementById('atlas-frame')) {
-    document.getElementById('atlas-frame').contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:activeTab==='atlas'&&state.me.role==='dm'?{revision:state.atlas.revision,systems:state.atlas.systems.map(s=>!s.revealed?{name:'Undiscovered',revealed:false,planets:[],locations:[],events:[]}:({...s,locations:s.locations.filter(l=>l.revealed),events:s.events.filter(e=>e.revealed),planets:s.planets.map(p=>p.revealed?({...p,locations:p.locations.filter(l=>l.revealed),events:p.events.filter(e=>e.revealed)}):{name:'Undiscovered',revealed:false,locations:[],events:[]})}))}:state.atlas},location.origin);
+  if (activeTab === 'atlas-dm' && document.getElementById('atlas-frame')) {
+    document.getElementById('atlas-frame').contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:state.atlas},location.origin);
     return;
   }
   contentEl.innerHTML = `<header class="tab-header"><div><p class="eyebrow">${escapeHtml(state.me.role)} station</p><h2>${escapeHtml(TAB_LABELS[activeTab])}</h2></div><p>${escapeHtml(TAB_DESCRIPTIONS[activeTab] || '')}</p></header>${renderTab(activeTab)}`;
@@ -197,7 +197,7 @@ function armorClassCard(title = 'Player-ship Armor Class') {
 }
 
 function renderTab(tab) {
-  const renderers = { atlas: () => `<div style="margin:0 0 12px"><a href="/player-map.html" target="_blank" rel="noopener" style="display:inline-block;padding:10px 16px;border:1px solid #4c6895;border-radius:8px;color:#eaf3ff;background:#1b3053">Open Player Map in New Tab ↗</a></div><iframe id="atlas-frame" title="Player Universe Map" src="/atlas.html?view=player" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, 'atlas-dm': () => `<iframe id="atlas-frame" title="DM Universe Map" src="/atlas.html?view=dm" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
+  const renderers = { 'atlas-dm': () => `<div style="margin:0 0 12px"><a href="/player-map.html" target="_blank" rel="noopener" style="display:inline-block;padding:10px 16px;border:1px solid #4c6895;border-radius:8px;color:#eaf3ff;background:#1b3053">Open Read-Only Player Map on Another Screen ↗</a></div><iframe id="atlas-frame" title="DM Universe Map" src="/atlas.html?view=dm" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
   return (renderers[tab] || renderOverview)();
 }
 
@@ -946,9 +946,9 @@ window.addEventListener('message', async event => {
   const frame = document.getElementById('atlas-frame');
   if (!frame || event.source !== frame.contentWindow) return;
   if (event.data.type === 'ready') {
-    frame.contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:activeTab==='atlas'&&state.me.role==='dm'?{revision:state.atlas.revision,systems:state.atlas.systems.map(s=>!s.revealed?{name:'Undiscovered',revealed:false,planets:[],locations:[],events:[]}:({...s,locations:s.locations.filter(l=>l.revealed),events:s.events.filter(e=>e.revealed),planets:s.planets.map(p=>p.revealed?({...p,locations:p.locations.filter(l=>l.revealed),events:p.events.filter(e=>e.revealed)}):{name:'Undiscovered',revealed:false,locations:[],events:[]})}))}:state.atlas},location.origin);
+    frame.contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:state.atlas},location.origin);
   } else if (['travel','fuel','atlasUpdate'].includes(event.data.type)) {
-    if (activeTab === 'atlas') return;
+    if (activeTab !== 'atlas-dm' || state.me.role !== 'dm') return;
     const type = event.data.type === 'travel' ? 'atlasTravel' : event.data.type === 'fuel' ? 'atlasFuel' : 'atlasUpdate';
     try { await action(type,event.data.payload); } catch (error) { console.error('Atlas navigation:',error); }
   }
