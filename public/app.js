@@ -217,7 +217,7 @@ function renderOverview() {
 function systemCard(system, buttons = '') {
   const exact = system.current !== undefined ? `${system.current}/${system.max} HP · ` : '';
   const upgrades = (system.upgrades || []).map(upgrade => `<span class="tag">${escapeHtml(upgrade.name)}</span>`).join(' ');
-  return `<div class="system"><div class="row"><h4>${escapeHtml(system.name)}</h4><span class="tag ${statusClass(system.condition)}">${escapeHtml(system.condition)}</span></div><div class="bar"><i style="width:${pct(system.percent)}%"></i></div><div class="subtle">${exact}${system.percent}% integrity</div>${upgrades ? `<div class="actions system-upgrade-tags">${upgrades}</div>` : ''}${buttons}</div>`;
+  return `<div class="system"><div class="row"><h4>${escapeHtml(system.name)}</h4><span class="tag ${statusClass(system.condition)}">${escapeHtml(system.condition)}</span></div><div class="bar"><i style="width:${pct(system.percent)}%"></i></div><div class="subtle">${exact}${system.percent}% integrity</div>${system.name.toLowerCase() === 'helm' ? `<div class="subtle" style="margin-top:8px">Fuel Status: ${Math.round(100*(state.ship.navigation?.fuel ?? 0)/Math.max(1,state.ship.navigation?.maxFuel ?? 100))}% (${state.ship.navigation?.fuel ?? 0}/${state.ship.navigation?.maxFuel ?? 100})<br>Ship Warp Speed: ${Number(state.ship.navigation?.travelSpeed ?? 12).toFixed(1)} map units/day (${(Number(state.ship.navigation?.travelSpeed ?? 12)/12).toFixed(2)}×)</div>` : ''}${upgrades ? `<div class="actions system-upgrade-tags">${upgrades}</div>` : ''}${buttons}</div>`;
 }
 
 function renderOrders(allCaptain) {
@@ -245,7 +245,6 @@ function renderPilot() {
   return `<div class="content-grid">${armorClassCard('Helm Armor Class effect')}<form id="pilot-form" class="card wide"><h3>Pilot station</h3><div class="field-grid">
     <label>Heading<select name="heading">${['N','NE','E','SE','S','SW','W','NW'].map(v => option(v, state.pilot.heading)).join('')}</select></label>
     <label>Speed<select name="speed">${speeds.map(v => option(v, state.pilot.speed)).join('')}</select></label>
-    <div class="subtle" style="padding:10px 12px;border:1px solid #405679;border-radius:9px"><strong>Fuel remaining: ${Math.round(100 * (state.ship.navigation?.fuel || 0) / Math.max(1,state.ship.navigation?.maxFuel || 100))}%</strong> (${state.ship.navigation?.fuel ?? 0}/${state.ship.navigation?.maxFuel ?? 100} units)<br><strong>Warp speed: ${Number(state.ship.navigation?.travelSpeed || 12).toFixed(1)} map units/day</strong> (${(Number(state.ship.navigation?.travelSpeed || 12)/12).toFixed(2)}× baseline)</div>
     <label>Maneuver<select name="maneuver">${['Hold Course','Standard Turn','Hard Turn','Evasive Action','Ram'].map(v => option(v, state.pilot.maneuver)).join('')}</select></label>
     <label>Presented firing side<select name="engagementSide">${['Front','Port','Starboard'].map(v => option(v, state.pilot.engagementSide)).join('')}</select></label>
   </div><button type="submit">Apply helm settings</button></form>
