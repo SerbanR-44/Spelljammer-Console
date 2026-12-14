@@ -245,6 +245,7 @@ function renderPilot() {
   return `<div class="content-grid">${armorClassCard('Helm Armor Class effect')}<form id="pilot-form" class="card wide"><h3>Pilot station</h3><div class="field-grid">
     <label>Heading<select name="heading">${['N','NE','E','SE','S','SW','W','NW'].map(v => option(v, state.pilot.heading)).join('')}</select></label>
     <label>Speed<select name="speed">${speeds.map(v => option(v, state.pilot.speed)).join('')}</select></label>
+    <div class="subtle" style="padding:10px 12px;border:1px solid #405679;border-radius:9px"><strong>Fuel remaining: ${Math.round(100 * (state.ship.navigation?.fuel || 0) / Math.max(1,state.ship.navigation?.maxFuel || 100))}%</strong> (${state.ship.navigation?.fuel ?? 0}/${state.ship.navigation?.maxFuel ?? 100} units)<br><strong>Warp speed: ${Number(state.ship.navigation?.travelSpeed || 12).toFixed(1)} map units/day</strong> (${(Number(state.ship.navigation?.travelSpeed || 12)/12).toFixed(2)}× baseline)</div>
     <label>Maneuver<select name="maneuver">${['Hold Course','Standard Turn','Hard Turn','Evasive Action','Ram'].map(v => option(v, state.pilot.maneuver)).join('')}</select></label>
     <label>Presented firing side<select name="engagementSide">${['Front','Port','Starboard'].map(v => option(v, state.pilot.engagementSide)).join('')}</select></label>
   </div><button type="submit">Apply helm settings</button></form>
