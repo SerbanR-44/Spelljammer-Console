@@ -197,7 +197,7 @@ function armorClassCard(title = 'Player-ship Armor Class') {
 }
 
 function renderTab(tab) {
-  const renderers = { atlas: () => `<iframe id="atlas-frame" title="Player Universe Map" src="/atlas.html?view=player" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, 'atlas-dm': () => `<iframe id="atlas-frame" title="DM Universe Map" src="/atlas.html?view=dm" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
+  const renderers = { atlas: () => `<div style="margin:0 0 12px"><a href="/player-map.html" target="_blank" rel="noopener" style="display:inline-block;padding:10px 16px;border:1px solid #4c6895;border-radius:8px;color:#eaf3ff;background:#1b3053">Open Player Map in New Tab ↗</a></div><iframe id="atlas-frame" title="Player Universe Map" src="/atlas.html?view=player" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, 'atlas-dm': () => `<iframe id="atlas-frame" title="DM Universe Map" src="/atlas.html?view=dm" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
   return (renderers[tab] || renderOverview)();
 }
 
@@ -948,6 +948,7 @@ window.addEventListener('message', async event => {
   if (event.data.type === 'ready') {
     frame.contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:activeTab==='atlas'&&state.me.role==='dm'?{revision:state.atlas.revision,systems:state.atlas.systems.map(s=>!s.revealed?{name:'Undiscovered',revealed:false,planets:[],locations:[],events:[]}:({...s,locations:s.locations.filter(l=>l.revealed),events:s.events.filter(e=>e.revealed),planets:s.planets.map(p=>p.revealed?({...p,locations:p.locations.filter(l=>l.revealed),events:p.events.filter(e=>e.revealed)}):{name:'Undiscovered',revealed:false,locations:[],events:[]})}))}:state.atlas},location.origin);
   } else if (['travel','fuel','atlasUpdate'].includes(event.data.type)) {
+    if (activeTab === 'atlas') return;
     const type = event.data.type === 'travel' ? 'atlasTravel' : event.data.type === 'fuel' ? 'atlasFuel' : 'atlasUpdate';
     try { await action(type,event.data.payload); } catch (error) { console.error('Atlas navigation:',error); }
   }
