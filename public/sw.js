@@ -1,4 +1,4 @@
-const CACHE = 'spelljammer-v6150-full-enemy-attacks';
+const CACHE = 'spelljammer-v6150-full-enemy-attacks-dm-blackhole-zero-planets';
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil((async()=>{for(const key of await caches.keys())if(key!==CACHE)await caches.delete(key);await self.clients.claim();})()));
 self.addEventListener('fetch', event => {
