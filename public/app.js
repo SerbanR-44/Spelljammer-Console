@@ -180,7 +180,8 @@ function renderSummary() {
   const speed = state.pilot.speed;
   const side = state.pilot.engagementSide;
   $('#ship-summary').innerHTML = [
-    `<div class="metric"><div class="summary-submetric"><small>HULL INTEGRITY</small><strong>${state.ship.hullPercent}%</strong><div class="bar"><i style="width:${pct(state.ship.hullPercent)}%"></i></div></div><div class="summary-submetric"><small>SHIELDS</small><strong>${state.ship.shieldPercent}%</strong><div class="bar"><i style="width:${pct(state.ship.shieldPercent)}%"></i></div></div></div>`,
+    metric('HULL INTEGRITY', `${state.ship.hullPercent}%`, state.ship.hullPercent),
+    metric('SHIELDS', `${state.ship.shieldPercent}%`, state.ship.shieldPercent),
     `<div class="metric"><small>ARMOR CLASS</small><strong>${state.ship.ac.total}</strong><div class="subtle">Hull ${state.ship.ac.hullActive ? signed(state.ship.ac.hullContribution) : 'OFFLINE'} · Shield ${state.ship.ac.shieldActive ? signed(state.ship.ac.shieldContribution) : 'OFFLINE'} · Ship ${signed(state.ship.ac.shipUpgrades)} · Evasion ${signed(state.ship.ac.evasion)}</div></div>`,
     `<div class="metric"><small>HELM</small><strong>Speed ${speed} / ${state.pilot.maxSpeed}</strong><div class="bar"><i style="width:${state.pilot.maxSpeed ? (speed/state.pilot.maxSpeed)*100 : 0}%"></i></div><div class="subtle" style="margin-top:7px">Fuel Status: ${Math.round(100*(state.ship.navigation?.fuel ?? 0)/Math.max(1,state.ship.navigation?.maxFuel ?? 100))}%<br>Ship Warp Speed: ${Number(state.ship.navigation?.travelSpeed ?? 12).toFixed(1)} units/day</div></div>`,
     `<div class="metric"><small>FIRING SIDE</small><strong>${escapeHtml(side)}</strong><div class="subtle">${escapeHtml(state.pilot.heading)} · ${escapeHtml(state.pilot.maneuver)}</div></div>`

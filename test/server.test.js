@@ -1202,3 +1202,25 @@ test('full Combat Tracker UI exposes enemy target, fire, reload, and ammunition 
   for (const feature of ['enemyAttackControls','Attack a player-side target','Fire selected weapon','dmEnemyAttack','dmEnemyReload','Player-side target','Rolled damage']) assert.match(app,new RegExp(feature));
   for (const selector of ['.enemy-attack-panel','.enemy-attack-form','.enemy-reload-actions']) assert.match(css,new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
 });
+
+test('Atlas supports zero-planet nebulas, black holes, multiple suns, moons, and player filtering', async () => withServer(async base => {
+  const created = (await jsonFetch(`${base}/api/rooms`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const crew = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Explorer',role:'lookout'})})).data;
+  const systems=Array.from({length:48},(_,i)=>({name:`Sector ${i}`,x:5+i/2,y:10+i/3,color:'#ffce72',celestialType:'star',stars:[],asteroidBelt:false,planets:[{name:'World',revealed:true,hab:true,port:true,moons:[]}],locations:[],events:[],revealed:true}));
+  systems[2].celestialType='nebula'; systems[2].planets=[];
+  systems[3].celestialType='blackhole'; systems[3].planets=[];
+  systems[4].stars=['#a4d9ff','#ff9a6c'];systems[4].asteroidBelt=true;
+  systems[4].planets[0].moons=[{name:'Known Moon',color:'#ababab',revealed:true},{name:'Secret Moon',color:'#bbbbbb',revealed:false}];
+  let response=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'atlasUpdate',payload:{systems}})});
+  assert.equal(response.response.status,200);
+  assert.equal(response.data.state.atlas.systems[2].planets.length,0);
+  const player=(await jsonFetch(`${base}/api/rooms/${created.code}/state`, {headers:{'x-session-id':crew.sessionId}})).data;
+  assert.equal(player.atlas.systems[2].celestialType,'nebula');
+  assert.equal(player.atlas.systems[3].celestialType,'blackhole');
+  assert.equal(player.atlas.systems[4].stars.length,2);
+  assert.equal(player.atlas.systems[4].planets[0].moons.length,1);
+  assert.equal(player.atlas.systems[4].planets[0].moons[0].name,'Known Moon');
+  systems[2].planets=[{name:'Illegal world'}];
+  response=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'atlasUpdate',payload:{systems}})});
+  assert.notEqual(response.response.status,200);
+}));

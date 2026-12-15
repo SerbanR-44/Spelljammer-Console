@@ -356,7 +356,7 @@ function stateFor(room, session) {
     },
     atlas: { revision: state.atlas?.revision || 0, systems: isDm ? (state.atlas?.systems || []) : (state.atlas?.systems || []).map(s => {
       if (!s.revealed) return { name: 'Undiscovered', revealed: false, planets: [], locations: [], events: [] };
-      return { ...s, feature: undefined, locations: (s.locations || []).filter(l => l.revealed), events: (s.events || []).filter(e => e.revealed), planets: (s.planets || []).map(p => p.revealed ? { ...p, feature: undefined, locations: (p.locations || []).filter(l => l.revealed), events: (p.events || []).filter(e => e.revealed) } : { name: 'Undiscovered', revealed: false, locations: [], events: [] }) };
+      return { ...s, feature: undefined, locations: (s.locations || []).filter(l => l.revealed), events: (s.events || []).filter(e => e.revealed), planets: (s.planets || []).map(p => p.revealed ? { ...p, feature: undefined, moons: (p.moons || []).filter(m => m.revealed), locations: (p.locations || []).filter(l => l.revealed), events: (p.events || []).filter(e => e.revealed) } : { name: 'Undiscovered', revealed: false, locations: [], events: [] }) };
     }) },
     enemies: isDm ? state.enemies : state.enemies.map(e => sanitizeEnemyForPlayer(e, session.role)),
     drones: state.drones.map(drone => ({ ...droneView(drone, session), initiative: state.combatTracker.initiatives[drone.id] ?? null })),
@@ -720,8 +720,9 @@ function handleAction(room, session, type, payload = {}) {
       requireDm(session);
       if (!Array.isArray(payload.systems) || payload.systems.length < 48 || payload.systems.length > 200 || JSON.stringify(payload.systems).length > 600000) throw new Error('Invalid atlas.');
       const systems = payload.systems;
-      if (!systems.every(s => s && typeof s.name === 'string' && s.name.length <= 100 && Number.isFinite(s.x) && Number.isFinite(s.y) && s.x >= 0 && s.x <= 100 && s.y >= 0 && s.y <= 100 && Array.isArray(s.planets) && s.planets.length >= 0 && s.planets.length <= 4)) throw new Error('Invalid atlas system.');
+      if (!systems.every(s => s && typeof s.name === 'string' && s.name.length <= 100 && Number.isFinite(s.x) && Number.isFinite(s.y) && s.x >= 0 && s.x <= 100 && s.y >= 0 && s.y <= 100 && Array.isArray(s.planets) && s.planets.length >= 0 && s.planets.length <= 4 && (!s.celestialType || ['star','blackhole','nebula'].includes(s.celestialType)) && (s.celestialType !== 'nebula' || s.planets.length === 0) && (!s.stars || (Array.isArray(s.stars) && s.stars.length <= 3 && s.stars.every(c => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c)))) && s.planets.every(p => p && typeof p.name === 'string' && (!p.moons || (Array.isArray(p.moons) && p.moons.length <= 8 && p.moons.every(m => m && typeof m.name === 'string' && m.name.length <= 60)))))) throw new Error('Invalid atlas system.');
       state.atlas = { systems: structuredClone(systems), revision: (state.atlas?.revision || 0) + 1 };
+      if (!systems[state.ship.navigation.system]?.planets[state.ship.navigation.planet] && state.ship.navigation.planet !== null) state.ship.navigation.planet = null;
       break;
     }
     case 'atlasFuel': {

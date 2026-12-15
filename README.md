@@ -111,3 +111,15 @@ Health check: /api/health
 ```
 
 After deployment, completely refresh the browser or reopen the installed PWA so cache `spelljammer-v6141-full-drone-controller` replaces earlier versions.
+
+
+## Celestial Map & DM Workshop update
+
+The DM Universe Map now contains nebula-only regions, local black holes, systems with asteroid belts, and systems with two suns, alongside moons around certain planets. The supermassive black hole at the center of the galaxy is unchanged. Existing room atlases created by earlier versions are upgraded by the DM client on first load, retaining names, revealed locations, and custom planets except for the small set of systems intentionally converted into nebula-only regions.
+
+In **DM Universe Map → DM Workshop** you can:
+- Create a 0–4 planet system with a star, black hole, or an empty nebula; optionally set multiple suns, a belt, and initial moon counts.
+- Search and edit any built-in or custom system. Convert a star to a black hole, convert any system to an empty nebula (confirmation permanently removes its planets and moons), add up to 3 additional suns, or toggle an asteroid belt.
+- Add/remove planets and up to 8 moons per planet, naming and revealing individual moons to the player display.
+
+DM changes synchronize through the multiplayer atlas and are included in the campaign save. The standalone player map remains read-only and only displays moons explicitly revealed to the players. The existing ship/fuel controls and encounter-on-exit clearing remain in place.
