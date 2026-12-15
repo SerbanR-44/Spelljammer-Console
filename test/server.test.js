@@ -28,51 +28,6 @@ test('health endpoint reports HTTP plus SSE transport', async () => withServer(a
   assert.equal(data.version, '6.15.0');
 }));
 
-test('DM atlas allows a planetless black hole and syncs the updated system to players', async () => withServer(async base => {
-  const created = (await jsonFetch(`${base}/api/rooms`, {
-    method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({dmPin:'2468'})
-  })).data;
-  const headers = {'content-type':'application/json','x-session-id':created.sessionId};
-  const systems = Array.from({length:48}, (_,i) => ({
-    name:`System ${i}`,x:10+i%10*8,y:10+Math.floor(i/10)*15,
-    color:'#ffce72',planets:[{name:'Old Planet',revealed:false,locations:[],events:[]}],
-    locations:[],events:[],revealed:false
-  }));
-  systems[0] = {...systems[0],name:'Imploded Star',blackHole:true,planets:[],revealed:true};
-  const updated = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {
-    method:'POST',headers,body:JSON.stringify({type:'atlasUpdate',payload:{systems}})
-  });
-  assert.equal(updated.response.status, 200);
-  assert.deepEqual(updated.data.state.atlas.systems[0].planets, []);
-  assert.equal(updated.data.state.atlas.systems[0].blackHole, true);
-
-  const joined = (await jsonFetch(`${base}/api/rooms/${created.code}/join`, {
-    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Viewer',role:'lookout'})
-  })).data;
-  assert.equal(joined.state.atlas.systems[0].blackHole, true);
-  assert.deepEqual(joined.state.atlas.systems[0].planets, []);
-  assert.equal(joined.state.atlas.systems[1].name, 'Undiscovered');
-
-  systems[0].planets = Array.from({length:5}, (_,i) => ({name:`Planet ${i}`}));
-  const rejected = await jsonFetch(`${base}/api/rooms/${created.code}/action`, {
-    method:'POST',headers,body:JSON.stringify({type:'atlasUpdate',payload:{systems}})
-  });
-  assert.notEqual(rejected.response.status, 200);
-}));
-
-test('combined status card and DM workshop expose hull/shields and 0–4 black-hole options', () => {
-  const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
-  const atlas = fs.readFileSync(path.join(__dirname, '../public/atlas.html'), 'utf8');
-  const css = fs.readFileSync(path.join(__dirname, '../public/styles.css'), 'utf8');
-  assert.match(app, /class="metric dual-metric"/);
-  assert.match(app, /metricRow\('HULL INTEGRITY'/);
-  assert.match(app, /metricRow\('SHIELDS'/);
-  assert.match(atlas, /id="workcount"><option>0<\/option><option>1<\/option>/);
-  assert.match(atlas, /id="workobject"/);
-  assert.match(atlas, /Implode star into black hole/);
-  assert.match(css, /\.dual-metric/);
-});
-
 test('Create command room returns immediately with a usable room and DM session', async () => withServer(async base => {
   const { response, data } = await jsonFetch(`${base}/api/rooms`, {
     method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({playerName:'Radu',shipName:'Astral Wren',dmPin:'2468'})

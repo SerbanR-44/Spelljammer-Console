@@ -57,7 +57,7 @@ function defaultState(shipName = 'The Astral Wren') {
       name: text(shipName, 60) || 'The Astral Wren',
       shields: { current: 100, max: 100, baseAc: 0 },
       repairSupplies: 12,
-      navigation: { maxFuel: 100, fuel: 100, system: 0, planet: null, daysElapsed: 0 },
+      navigation: { baseMaxFuel: 100, maxFuel: 100, fuel: 100, travelSpeed: 12, system: 0, planet: null, daysElapsed: 0 },
       systems: defaultSystems(),
       weapons: [
         { id: id('wpn'), name: 'Port Ballista', damage: '4d10', toHit: 0, mount: 'Port', ammo: 4, baseMaxAmmo: 4, reserveAmmo: 12, baseMaxReserveAmmo: 12, status: 'Operational', upgrades: [] },
@@ -177,6 +177,16 @@ function upgradeSums(ship) {
   }, { ac: 0, toHit: 0, damage: 0, maxAmmo: 0, reserveAmmo: 0 });
 }
 
+function navigationStats(ship) {
+  const n=ship.navigation || {baseMaxFuel:100,fuel:100};
+  const fuelBonus=(ship.upgrades||[]).reduce((v,u)=>v+Number(u.fuel||0),0);
+  const speedBonus=(ship.upgrades||[]).reduce((v,u)=>v+Number(u.travelSpeed||0),0);
+  return {maxFuel:Math.max(1,Math.floor(Number(n.baseMaxFuel??n.maxFuel??100)+fuelBonus)),travelSpeed:Math.max(1,12*(1+speedBonus/100))};
+}
+function syncNavigation(ship) {
+  const n=ship.navigation; const stats=navigationStats(ship);
+  n.maxFuel=stats.maxFuel;n.fuel=clamp(n.fuel,0,n.maxFuel);n.travelSpeed=stats.travelSpeed;
+}
 function playerShipAc(ship, pilot) {
   const hullStructure = findSystem(ship, 'hull structure');
   const helm = findSystem(ship, 'helm');
@@ -496,8 +506,10 @@ function normalizeUpgrade(raw, existing) {
     toHit: Math.floor(Number(raw.toHit ?? raw.toHitBonus ?? existing?.toHit ?? 0) || 0),
     damage: Math.floor(Number(raw.damage ?? raw.damageBonus ?? existing?.damage ?? 0) || 0),
     maxAmmo: Math.floor(Number(raw.maxAmmo ?? raw.magazineBonus ?? existing?.maxAmmo ?? 0) || 0),
-    reserveAmmo: Math.floor(Number(raw.reserveAmmo ?? raw.reserveBonus ?? existing?.reserveAmmo ?? 0) || 0)
-  };
+    reserveAmmo: Math.floor(Number(raw.reserveAmmo ?? raw.reserveBonus ?? existing?.reserveAmmo ?? 0) || 0),
+      fuel: clamp(Math.floor(Number(raw.fuel ?? existing?.fuel ?? 0)),0,100000),
+      travelSpeed: clamp(Math.floor(Number(raw.travelSpeed ?? existing?.travelSpeed ?? 0)),0,500)
+    };
 }
 
 function normalizeUpgradePreset(raw, existing) {
@@ -513,8 +525,10 @@ function normalizeUpgradePreset(raw, existing) {
     toHit: Math.floor(Number(raw.toHit ?? existing?.toHit ?? 0) || 0),
     damage: Math.floor(Number(raw.damage ?? existing?.damage ?? 0) || 0),
     maxAmmo: Math.floor(Number(raw.maxAmmo ?? existing?.maxAmmo ?? 0) || 0),
-    reserveAmmo: Math.floor(Number(raw.reserveAmmo ?? existing?.reserveAmmo ?? 0) || 0)
-  };
+    reserveAmmo: Math.floor(Number(raw.reserveAmmo ?? existing?.reserveAmmo ?? 0) || 0),
+      fuel: clamp(Math.floor(Number(raw.fuel ?? existing?.fuel ?? 0)),0,100000),
+      travelSpeed: clamp(Math.floor(Number(raw.travelSpeed ?? existing?.travelSpeed ?? 0)),0,500)
+    };
   if (kind === 'system') return { ...normalizeSystemUpgrade(raw, existing), id: preset.id, kind, name: preset.name };
   if (kind === 'weapon') {
     preset.hull = 0;
@@ -666,11 +680,13 @@ function migrateState(raw, fallbackName) {
     baseAc: clamp(Math.floor(Number((typeof ship.shields === 'object' ? ship.shields?.baseAc : ship.shieldBaseAc) ?? 0)), 0, 99)
   };
   fresh.ship.navigation = { ...fresh.ship.navigation, ...(ship.navigation || {}) };
+  fresh.ship.navigation.baseMaxFuel = Number(ship.navigation?.baseMaxFuel ?? ship.navigation?.maxFuel ?? 100);
   fresh.ship.repairSupplies = Math.max(0, Math.floor(Number(ship.repairSupplies ?? fresh.ship.repairSupplies)));
   if (Array.isArray(ship.systems) && ship.systems.length) fresh.ship.systems = ship.systems.map(s => normalizeSystem(s));
   if (Array.isArray(ship.weapons)) fresh.ship.weapons = ship.weapons.map(w => normalizeWeapon(w));
   if (Array.isArray(ship.upgrades || ship.shipUpgrades)) fresh.ship.upgrades = (ship.upgrades || ship.shipUpgrades).map(u => normalizeUpgrade(u));
   if (Array.isArray(raw.upgradeLibrary)) fresh.upgradeLibrary = raw.upgradeLibrary.slice(0, 200).map(preset => normalizeUpgradePreset(preset));
+  syncNavigation(fresh.ship);
   capWeaponAmmo(fresh.ship);
   fresh.ship.shields.current = Math.min(fresh.ship.shields.current, effectiveShieldMax(fresh.ship));
   fresh.pilot = {
@@ -713,7 +729,7 @@ function handleAction(room, session, type, payload = {}) {
       const n = state.ship.navigation;
       const max = Number(payload.maxFuel), fuel = Number(payload.fuel);
       if (!Number.isFinite(max) || !Number.isFinite(fuel) || max < 1 || max > 100000 || fuel < 0 || fuel > max) throw new Error('Invalid fuel values.');
-      n.maxFuel = Math.floor(max); n.fuel = Math.floor(fuel);
+      n.baseMaxFuel = Math.max(1,Math.floor(max)-state.ship.upgrades.reduce((v,u)=>v+Number(u.fuel||0),0)); n.fuel = Math.floor(fuel); syncNavigation(state.ship);
       break;
     }
     case 'atlasTravel': {
@@ -728,7 +744,7 @@ function handleAction(room, session, type, payload = {}) {
       const same = system === n.system;
       const already = same && n.planet === planet;
       const dist = same ? 0 : Math.hypot(from.x - worlds[system].x, from.y - worlds[system].y);
-      const days = already ? 0 : same ? 1 : Math.ceil(dist / 12) + (planet === null ? 0 : 1);
+      const days = already ? 0 : same ? 1 : Math.ceil(dist / navigationStats(state.ship).travelSpeed) + (planet === null ? 0 : 1);
       const cost = already ? 0 : same ? 2 : Math.ceil(dist * 0.6) + (planet === null ? 0 : 2);
       if (cost > n.fuel) throw new Error('Not enough fuel.');
       n.fuel -= cost; n.daysElapsed += days; n.system = system; n.planet = planet;
@@ -966,6 +982,7 @@ function handleAction(room, session, type, payload = {}) {
       const upgrade = normalizeUpgrade(payload.upgrade || {});
       applyCapacityUpgrade(state.ship, upgrade, 1);
       state.ship.upgrades.push(upgrade);
+      syncNavigation(state.ship);
       adjustReserveForUpgrade(state.ship, upgrade, 1);
       capWeaponAmmo(state.ship);
       log(room, `DM installed upgrade ${upgrade.name}.`);
@@ -976,6 +993,7 @@ function handleAction(room, session, type, payload = {}) {
       const upgrade = state.ship.upgrades.find(u => u.id === payload.upgradeId);
       if (!upgrade) throw new Error('Upgrade not found.');
       state.ship.upgrades = state.ship.upgrades.filter(u => u.id !== upgrade.id);
+      syncNavigation(state.ship);
       applyCapacityUpgrade(state.ship, upgrade, -1);
       adjustReserveForUpgrade(state.ship, upgrade, -1);
       capWeaponAmmo(state.ship);
@@ -1024,6 +1042,7 @@ function handleAction(room, session, type, payload = {}) {
         const upgrade = normalizeUpgrade(preset);
         applyCapacityUpgrade(state.ship, upgrade, 1);
         state.ship.upgrades.push(upgrade);
+        syncNavigation(state.ship);
         adjustReserveForUpgrade(state.ship, upgrade, 1);
         capWeaponAmmo(state.ship);
         log(room, `DM installed saved ship upgrade ${upgrade.name}.`);

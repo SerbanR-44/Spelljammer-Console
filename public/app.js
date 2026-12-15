@@ -18,7 +18,7 @@ let activeTab = 'overview';
 let requestInFlight = false;
 
 const TAB_LABELS = {
-  atlas: 'Universe Explorer', overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
+  'atlas-dm': 'DM Universe Map', overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
 };
 
 const TAB_ICONS = { overview:'◈', bridge:'⌁', pilot:'⌖', gunner:'⊹', engineer:'⬡', lookout:'◉', 'drone-controller':'◈', enemies:'◆', drones:'✣', 'drone-presets':'▤', combat:'⚔', workshop:'⚙', library:'◇', templates:'▦', saves:'⇩', log:'≡' };
@@ -143,7 +143,8 @@ function connectStream() {
 }
 
 function availableTabs(role) {
-  const result = ['overview', 'atlas'];
+  const result = ['overview'];
+  if(role==='dm')result.push('atlas-dm');
   if (['captain','dm'].includes(role)) result.push('bridge');
   if (['pilot','captain','dm'].includes(role)) result.push('pilot');
   if (['gunner','dm'].includes(role)) result.push('gunner');
@@ -164,11 +165,11 @@ function render() {
   $('#my-role').textContent = state.me.role.toUpperCase();
   $('#my-name').textContent = state.me.name;
   renderSummary();
-  $('#ship-summary').classList.toggle('hidden', activeTab === 'atlas' && state.me.role === 'dm');
+  document.getElementById('ship-summary').style.display = activeTab === 'atlas-dm' ? 'none' : '';
   const tabKeys = availableTabs(state.me.role);
   if (!tabKeys.includes(activeTab)) activeTab = 'overview';
   tabsEl.innerHTML = tabKeys.map(key => `<button type="button" data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-selected="${activeTab === key}"><span class="nav-icon" aria-hidden="true">${TAB_ICONS[key] || '•'}</span><span>${TAB_LABELS[key]}</span></button>`).join('');
-  if (activeTab === 'atlas' && document.getElementById('atlas-frame')) {
+  if (activeTab === 'atlas-dm' && document.getElementById('atlas-frame')) {
     document.getElementById('atlas-frame').contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:state.atlas},location.origin);
     return;
   }
@@ -179,18 +180,11 @@ function renderSummary() {
   const speed = state.pilot.speed;
   const side = state.pilot.engagementSide;
   $('#ship-summary').innerHTML = [
-    `<div class="metric dual-metric" aria-label="Hull Integrity and Shields">
-      ${metricRow('HULL INTEGRITY', `${state.ship.hullPercent}%`, state.ship.hullPercent)}
-      ${metricRow('SHIELDS', `${state.ship.shieldPercent}%`, state.ship.shieldPercent)}
-    </div>`,
+    `<div class="metric"><div class="summary-submetric"><small>HULL INTEGRITY</small><strong>${state.ship.hullPercent}%</strong><div class="bar"><i style="width:${pct(state.ship.hullPercent)}%"></i></div></div><div class="summary-submetric"><small>SHIELDS</small><strong>${state.ship.shieldPercent}%</strong><div class="bar"><i style="width:${pct(state.ship.shieldPercent)}%"></i></div></div></div>`,
     `<div class="metric"><small>ARMOR CLASS</small><strong>${state.ship.ac.total}</strong><div class="subtle">Hull ${state.ship.ac.hullActive ? signed(state.ship.ac.hullContribution) : 'OFFLINE'} · Shield ${state.ship.ac.shieldActive ? signed(state.ship.ac.shieldContribution) : 'OFFLINE'} · Ship ${signed(state.ship.ac.shipUpgrades)} · Evasion ${signed(state.ship.ac.evasion)}</div></div>`,
-    metric('HELM', `Speed ${speed} / ${state.pilot.maxSpeed}`, state.pilot.maxSpeed ? (speed/state.pilot.maxSpeed)*100 : 0),
+    `<div class="metric"><small>HELM</small><strong>Speed ${speed} / ${state.pilot.maxSpeed}</strong><div class="bar"><i style="width:${state.pilot.maxSpeed ? (speed/state.pilot.maxSpeed)*100 : 0}%"></i></div><div class="subtle" style="margin-top:7px">Fuel Status: ${Math.round(100*(state.ship.navigation?.fuel ?? 0)/Math.max(1,state.ship.navigation?.maxFuel ?? 100))}%<br>Ship Warp Speed: ${Number(state.ship.navigation?.travelSpeed ?? 12).toFixed(1)} units/day</div></div>`,
     `<div class="metric"><small>FIRING SIDE</small><strong>${escapeHtml(side)}</strong><div class="subtle">${escapeHtml(state.pilot.heading)} · ${escapeHtml(state.pilot.maneuver)}</div></div>`
   ].join('');
-}
-
-function metricRow(label, value, percent) {
-  return `<div class="metric-row"><small>${label}</small><strong>${escapeHtml(value)}</strong><div class="bar"><i style="width:${pct(percent)}%"></i></div></div>`;
 }
 
 function metric(label, value, percent) {
@@ -203,7 +197,7 @@ function armorClassCard(title = 'Player-ship Armor Class') {
 }
 
 function renderTab(tab) {
-  const renderers = { atlas: () => `<iframe id="atlas-frame" title="Spelljammer Universe Explorer" src="/atlas.html" style="width:100%;height:900px;border:0;border-radius:12px"></iframe>`, overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
+  const renderers = { 'atlas-dm': () => `<div style="margin:0 0 12px"><a href="/player-map.html" target="_blank" rel="noopener" style="display:inline-block;padding:10px 16px;border:1px solid #4c6895;border-radius:8px;color:#eaf3ff;background:#1b3053">Open Read-Only Player Map on Another Screen ↗</a></div><iframe id="atlas-frame" title="DM Universe Map" src="/atlas.html?view=dm" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
   return (renderers[tab] || renderOverview)();
 }
 
@@ -392,7 +386,7 @@ function renderWorkshop() {
     const installed = (w.upgrades || []).map(upgrade => `<div class="list-item upgrade-entry"><div class="row"><strong>${escapeHtml(upgrade.name)}</strong><span class="tag">To Hit ${signed(upgrade.toHit)} · Damage ${signed(upgrade.damage)}</span></div><div class="actions"><button class="compact ghost" data-action="save-weapon-upgrade-preset" data-id="${upgrade.id}" data-weapon="${w.id}">Save to library</button><button class="compact danger" data-action="remove-weapon-upgrade" data-id="${upgrade.id}" data-weapon="${w.id}">Delete upgrade</button></div></div>`).join('');
     return `<div class="list-item"><div class="row"><strong>${escapeHtml(w.name)}</strong><span class="tag">${escapeHtml(w.mount)}</span></div><div class="subtle">Base ${escapeHtml(w.damage)} · Base To Hit ${signed(w.toHit)} · Magazine ${w.ammo}/${w.maxAmmo} (${w.baseMaxAmmo} base) · Reserve ${w.reserveAmmo}/${w.maxReserveAmmo} (${w.baseMaxReserveAmmo} base)</div><div class="subtle"><b>This weapon only:</b> Upgrade To Hit ${signed(w.upgrade?.toHit || 0)} · Damage ${signed(w.upgrade?.damage || 0)} · Effective totals: To Hit ${signed(w.attackModifier)}, Damage ${signed(w.damageBonus)}</div><div class="list weapon-upgrades">${installed || empty('No individual upgrades installed.')}</div><div class="actions"><button class="compact" data-action="edit-weapon" data-id="${w.id}">Edit weapon & ammo</button><button class="compact" data-action="add-weapon-upgrade" data-id="${w.id}">Add weapon upgrade</button><button class="compact ghost" data-action="open-upgrade-library">Choose saved upgrade</button><button class="compact danger" data-action="remove-weapon" data-id="${w.id}">Remove weapon</button></div></div>`;
   }).join('');
-  const upgrades = state.ship.upgrades.map(u => `<div class="list-item"><strong>${escapeHtml(u.name)}</strong><div class="subtle">Hull ${signed(u.hull)} · Shields ${signed(u.shields)} · AC ${signed(u.ac || 0)} · To Hit ${signed(u.toHit)} · Damage ${signed(u.damage)} · Magazine ${signed(u.maxAmmo)} · Reserve ${signed(u.reserveAmmo)}</div><div class="actions"><button class="compact ghost" data-action="save-ship-upgrade-preset" data-id="${u.id}">Save to library</button><button class="compact danger" data-action="remove-upgrade" data-id="${u.id}">Remove</button></div></div>`).join('');
+  const upgrades = state.ship.upgrades.map(u => `<div class="list-item"><strong>${escapeHtml(u.name)}</strong><div class="subtle">Hull ${signed(u.hull)} · Shields ${signed(u.shields)} · AC ${signed(u.ac || 0)} · To Hit ${signed(u.toHit)} · Damage ${signed(u.damage)} · Magazine ${signed(u.maxAmmo)} · Reserve ${signed(u.reserveAmmo)} · Fuel ${signed(u.fuel||0)} · Travel speed ${signed(u.travelSpeed||0)}%</div><div class="actions"><button class="compact ghost" data-action="save-ship-upgrade-preset" data-id="${u.id}">Save to library</button><button class="compact danger" data-action="remove-upgrade" data-id="${u.id}">Remove</button></div></div>`).join('');
   const enemies = state.enemies.map(renderDmEnemy).join('');
   return `<div class="content-grid">
     <article class="card"><h3>Incoming damage</h3><div class="actions"><button data-action="incoming-damage">Apply random-system damage</button></div><p class="subtle">Shields absorb damage first unless bypassed. Destroyed systems are excluded.</p></article>
@@ -415,7 +409,7 @@ function renderUpgradeLibrary() {
   const shipPresets = presets.filter(preset => preset.kind === 'ship');
   const systemCards = systemPresets.map(preset => `<div class="system"><div class="row"><strong>${escapeHtml(preset.name)}</strong><span class="tag">System</span></div><p class="subtle">${escapeHtml(systemBonusText(preset))}</p><div class="actions"><button data-action="apply-upgrade-preset" data-id="${preset.id}">Install on system</button><button class="danger" data-action="delete-upgrade-preset" data-id="${preset.id}">Delete preset</button></div></div>`).join('');
   const weaponCards = weaponPresets.map(preset => `<div class="system"><div class="row"><strong>${escapeHtml(preset.name)}</strong><span class="tag">Weapon</span></div><p class="subtle">To Hit ${signed(preset.toHit)} · Damage ${signed(preset.damage)}</p><div class="actions"><button data-action="apply-upgrade-preset" data-id="${preset.id}">Install on weapon</button><button class="danger" data-action="delete-upgrade-preset" data-id="${preset.id}">Delete preset</button></div></div>`).join('');
-  const shipCards = shipPresets.map(preset => `<div class="system"><div class="row"><strong>${escapeHtml(preset.name)}</strong><span class="tag">Ship-wide</span></div><p class="subtle">Hull ${signed(preset.hull)} · Shields ${signed(preset.shields)} · AC ${signed(preset.ac || 0)} · To Hit ${signed(preset.toHit)} · Damage ${signed(preset.damage)} · Magazine ${signed(preset.maxAmmo)} · Reserve ${signed(preset.reserveAmmo)}</p><div class="actions"><button data-action="apply-upgrade-preset" data-id="${preset.id}">Install on ship</button><button class="danger" data-action="delete-upgrade-preset" data-id="${preset.id}">Delete preset</button></div></div>`).join('');
+  const shipCards = shipPresets.map(preset => `<div class="system"><div class="row"><strong>${escapeHtml(preset.name)}</strong><span class="tag">Ship-wide</span></div><p class="subtle">Hull ${signed(preset.hull)} · Shields ${signed(preset.shields)} · AC ${signed(preset.ac || 0)} · To Hit ${signed(preset.toHit)} · Damage ${signed(preset.damage)} · Magazine ${signed(preset.maxAmmo)} · Reserve ${signed(preset.reserveAmmo)} · Fuel ${signed(preset.fuel||0)} · Travel speed ${signed(preset.travelSpeed||0)}%</p><div class="actions"><button data-action="apply-upgrade-preset" data-id="${preset.id}">Install on ship</button><button class="danger" data-action="delete-upgrade-preset" data-id="${preset.id}">Delete preset</button></div></div>`).join('');
   return `<div class="content-grid">
     <article class="card full"><h3>Upgrade Library <span class="tag">DM presets</span></h3><p class="subtle">Saved presets remain available when you start a new encounter and are included in downloaded save files.</p><div class="actions"><button data-action="create-system-preset">Create system preset</button><button data-action="create-weapon-preset">Create weapon preset</button><button data-action="create-ship-preset">Create ship preset</button></div></article>
     <article class="card full"><h3>System upgrade presets</h3><div class="system-grid">${systemCards || empty('No saved system upgrades. Save one from the Workshop or create a preset here.')}</div></article>
@@ -598,7 +592,7 @@ async function systemUpgradeEditor(system, upgrade = {}, title = `Add upgrade ·
 }
 
 async function shipUpgradeEditor(title = 'Create ship upgrade', upgrade = {}) {
-  const values = await modalFields(title, [{name:'name',label:'Name',value:upgrade.name||'Ship upgrade'},{name:'hull',label:'Hull capacity',type:'number',value:upgrade.hull??0},{name:'shields',label:'Shield capacity',type:'number',value:upgrade.shields??0},{name:'ac',label:'Armor Class bonus',type:'number',value:upgrade.ac??0},{name:'toHit',label:'To Hit bonus',type:'number',value:upgrade.toHit??0},{name:'damage',label:'+Damage bonus',type:'number',value:upgrade.damage??0},{name:'maxAmmo',label:'Magazine capacity / weapon',type:'number',value:upgrade.maxAmmo??0},{name:'reserveAmmo',label:'Reserve ammo / weapon',type:'number',value:upgrade.reserveAmmo??0}]);
+  const values = await modalFields(title, [{name:'name',label:'Name',value:upgrade.name||'Ship upgrade'},{name:'hull',label:'Hull capacity',type:'number',value:upgrade.hull??0},{name:'shields',label:'Shield capacity',type:'number',value:upgrade.shields??0},{name:'ac',label:'Armor Class bonus',type:'number',value:upgrade.ac??0},{name:'toHit',label:'To Hit bonus',type:'number',value:upgrade.toHit??0},{name:'damage',label:'+Damage bonus',type:'number',value:upgrade.damage??0},{name:'maxAmmo',label:'Magazine capacity / weapon',type:'number',value:upgrade.maxAmmo??0},{name:'reserveAmmo',label:'Reserve ammo / weapon',type:'number',value:upgrade.reserveAmmo??0},{name:'fuel',label:'Maximum fuel capacity bonus (units)',type:'number',min:0,value:upgrade.fuel??0},{name:'travelSpeed',label:'Interstellar travel speed bonus (%)',type:'number',min:0,value:upgrade.travelSpeed??0}]);
   return values ? Object.fromEntries(Object.entries(values).map(([key,value]) => [key, key === 'name' ? value : Number(value)])) : null;
 }
 
@@ -954,6 +948,7 @@ window.addEventListener('message', async event => {
   if (event.data.type === 'ready') {
     frame.contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:state.atlas},location.origin);
   } else if (['travel','fuel','atlasUpdate'].includes(event.data.type)) {
+    if (activeTab !== 'atlas-dm' || state.me.role !== 'dm') return;
     const type = event.data.type === 'travel' ? 'atlasTravel' : event.data.type === 'fuel' ? 'atlasFuel' : 'atlasUpdate';
     try { await action(type,event.data.payload); } catch (error) { console.error('Atlas navigation:',error); }
   }
