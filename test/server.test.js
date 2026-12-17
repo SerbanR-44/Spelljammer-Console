@@ -501,7 +501,7 @@ test('full UI exposes Hull and Shield AC, Evasion rules, and upgrade AC fields',
   assert.match(app, /Evasive Action adds \+1 AC at speed 1–4 and \+2 AC at speed 5–8/);
   assert.match(app, /Armor Class bonus/);
   assert.match(index, /Console v6\.15\.0/);
-  assert.match(worker, /spelljammer-v6150-full-enemy-attacks/);
+  assert.match(worker, /spelljammer-v6150-pilot-navigation-player-display/);
 });
 
 test('every default player system owns an independent upgrade list', () => {
@@ -1223,4 +1223,84 @@ test('Atlas supports zero-planet nebulas, black holes, multiple suns, moons, and
   systems[2].planets=[{name:'Illegal world'}];
   response=await jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers:{'content-type':'application/json','x-session-id':created.sessionId},body:JSON.stringify({type:'atlasUpdate',payload:{systems}})});
   assert.notEqual(response.response.status,200);
+}));
+
+test('Pilot travels to revealed systems and planets, and controls the shared player map independently of DM atlas view', async () => withServer(async base => {
+  const created=(await jsonFetch(`${base}/api/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const pilot=(await jsonFetch(`${base}/api/rooms/${created.code}/join`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Helmsman',role:'pilot'})})).data;
+  const gunner=(await jsonFetch(`${base}/api/rooms/${created.code}/join`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({playerName:'Crewmate',role:'gunner'})})).data;
+  const headersFor = s => ({'content-type':'application/json','x-session-id':s.sessionId});
+  const act = (session,type,payload) => jsonFetch(`${base}/api/rooms/${created.code}/action`,{method:'POST',headers:headersFor(session),body:JSON.stringify({type,payload})});
+  const get = s => jsonFetch(`${base}/api/rooms/${created.code}/state`,{headers:{'x-session-id':s.sessionId}});
+  const systems=Array.from({length:48},(_,i)=>({name:`Region ${i}`,x:10+(i%12)*5,y:10+Math.floor(i/12)*10,celestialType:'star',planets:[{name:'World A',revealed:true},{name:'World B',revealed:false}],locations:[],events:[],revealed:i===0||i===1}));
+  assert.equal((await act(created,'atlasUpdate',{systems})).response.status,200);
+  let result=await act(gunner,'atlasMapView',{view:'system'});
+  assert.equal(result.response.status,400);
+  assert.match(result.data.error,/Pilot, Captain or DM/);
+  result=await act(pilot,'atlasTravel',{system:2,planet:null});
+  assert.equal(result.response.status,400);
+  assert.match(result.data.error,/not revealed/);
+  result=await act(pilot,'atlasTravel',{system:1,planet:1});
+  assert.equal(result.response.status,400);
+  assert.match(result.data.error,/not revealed/);
+  result=await act(pilot,'atlasTravel',{system:1,planet:null});
+  assert.equal(result.response.status,200);
+  assert.equal(result.data.state.ship.navigation.system,1);
+  assert.equal(result.data.state.ship.navigation.planet,null);
+  assert.equal(result.data.state.ship.navigation.mapView,'system');
+  const fuelAfterSystem=result.data.state.ship.navigation.fuel;
+  const daysAfterSystem=result.data.state.ship.navigation.daysElapsed;
+  assert.ok(fuelAfterSystem<100);
+  result=await act(pilot,'atlasTravel',{system:1,planet:0});
+  assert.equal(result.response.status,200);
+  assert.equal(result.data.state.ship.navigation.mapView,'planet');
+  assert.equal(result.data.state.ship.navigation.planet,0);
+  assert.equal(result.data.state.ship.navigation.fuel,fuelAfterSystem-2);
+  assert.equal(result.data.state.ship.navigation.daysElapsed,daysAfterSystem+1);
+  const stateBeforeViewChange=result.data.state.ship.navigation;
+  result=await act(pilot,'atlasMapView',{view:'universe'});
+  assert.equal(result.response.status,200);
+  assert.equal(result.data.state.ship.navigation.mapView,'universe');
+  for (const key of ['fuel','system','planet','daysElapsed']) assert.equal(result.data.state.ship.navigation[key],stateBeforeViewChange[key]);
+  const crewState=(await get(gunner)).data;
+  assert.equal(crewState.ship.navigation.mapView,'universe');
+  assert.equal(crewState.ship.navigation.system,1);
+  assert.equal(crewState.atlas.systems[1].planets[1].revealed,false);
+  assert.equal((await act(pilot,'atlasMapView',{view:'planet'})).response.status,200);
+  assert.equal((await get(gunner)).data.ship.navigation.mapView,'planet');
+  result=await act(pilot,'atlasTravel',{system:1,planet:null});
+  assert.equal(result.response.status,200);
+  assert.equal(result.data.state.ship.navigation.mapView,'system');
+  result=await act(pilot,'atlasMapView',{view:'planet'});
+  assert.equal(result.response.status,400);
+  assert.match(result.data.error,/Current planet not available/);
+}));
+
+test('Pilot navigation UI only offers DM-revealed destinations and the player display follows server mapView', () => {
+  const app=fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8');
+  const atlas=fs.readFileSync(path.join(__dirname,'../public/atlas.html'),'utf8');
+  for (const text of ['pilot-destination-system','pilot-destination-planet','pilot-travel-system','pilot-travel-planet','pilot-show-universe','pilot-show-system','atlasMapView']) assert.ok(app.includes(text),text);
+  assert.match(app,/filter\(system => system\.revealed\)/);
+  assert.match(app,/filter\(planet => planet\.revealed\)/);
+  assert.match(atlas,/const mapView=n\.mapView\|\|'universe'/);
+  assert.match(atlas,/planet=mapView==='planet'&&targetPlanet\?\.revealed===true/);
+  assert.match(atlas,/if\(view==='player'\)\{/);
+});
+
+test('Travel clears expired planet and system encounters but map toggles preserve them and discoveries', async () => withServer(async base => {
+  const dm = (await jsonFetch(`${base}/api/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({dmPin:'2468'})})).data;
+  const pilot = (await jsonFetch(`${base}/api/rooms/${dm.code}/join`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({role:'pilot'})})).data;
+  const act = (session,type,payload) => jsonFetch(`${base}/api/rooms/${dm.code}/action`,{method:'POST',headers:{'content-type':'application/json','x-session-id':session.sessionId},body:JSON.stringify({type,payload})});
+  const systems=Array.from({length:48},(_,i)=>({name:`Sector ${i}`,x:10+i/2,y:10+i/3,celestialType:'star',revealed:true,locations:[{name:'Explored Base',revealed:true}],events:[{name:`System Event ${i}`,revealed:true}],planets:[{name:'A',revealed:true,events:[{name:'Planet Event',revealed:true}],locations:[{name:'Ancient Ruins',revealed:true}]}]}));
+  assert.equal((await act(dm,'atlasUpdate',{systems})).response.status,200);
+  assert.equal((await act(pilot,'atlasTravel',{system:0,planet:0})).response.status,200);
+  const toggled=await act(pilot,'atlasMapView',{view:'universe'});
+  assert.equal(toggled.data.state.atlas.systems[0].planets[0].events.length,1);
+  const left=await act(pilot,'atlasTravel',{system:1,planet:null});
+  assert.equal(left.response.status,200);
+  assert.equal(left.data.state.atlas.systems[0].events.length,0);
+  assert.equal(left.data.state.atlas.systems[0].planets[0].events.length,0);
+  assert.equal(left.data.state.atlas.systems[0].locations[0].revealed,true);
+  assert.equal(left.data.state.atlas.systems[0].planets[0].locations[0].revealed,true);
+  assert.equal(left.data.state.atlas.systems[1].events.length,1);
 }));

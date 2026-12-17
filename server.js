@@ -57,7 +57,7 @@ function defaultState(shipName = 'The Astral Wren') {
       name: text(shipName, 60) || 'The Astral Wren',
       shields: { current: 100, max: 100, baseAc: 0 },
       repairSupplies: 12,
-      navigation: { baseMaxFuel: 100, maxFuel: 100, fuel: 100, travelSpeed: 12, system: 0, planet: null, daysElapsed: 0 },
+      navigation: { baseMaxFuel: 100, maxFuel: 100, fuel: 100, travelSpeed: 12, system: 0, planet: null, mapView: 'universe', daysElapsed: 0 },
       systems: defaultSystems(),
       weapons: [
         { id: id('wpn'), name: 'Port Ballista', damage: '4d10', toHit: 0, mount: 'Port', ammo: 4, baseMaxAmmo: 4, reserveAmmo: 12, baseMaxReserveAmmo: 12, status: 'Operational', upgrades: [] },
@@ -680,6 +680,7 @@ function migrateState(raw, fallbackName) {
     baseAc: clamp(Math.floor(Number((typeof ship.shields === 'object' ? ship.shields?.baseAc : ship.shieldBaseAc) ?? 0)), 0, 99)
   };
   fresh.ship.navigation = { ...fresh.ship.navigation, ...(ship.navigation || {}) };
+  if (!['universe','system','planet'].includes(fresh.ship.navigation.mapView)) fresh.ship.navigation.mapView = 'universe';
   fresh.ship.navigation.baseMaxFuel = Number(ship.navigation?.baseMaxFuel ?? ship.navigation?.maxFuel ?? 100);
   fresh.ship.repairSupplies = Math.max(0, Math.floor(Number(ship.repairSupplies ?? fresh.ship.repairSupplies)));
   if (Array.isArray(ship.systems) && ship.systems.length) fresh.ship.systems = ship.systems.map(s => normalizeSystem(s));
@@ -748,8 +749,37 @@ function handleAction(room, session, type, payload = {}) {
       const days = already ? 0 : same ? 1 : Math.ceil(dist / navigationStats(state.ship).travelSpeed) + (planet === null ? 0 : 1);
       const cost = already ? 0 : same ? 2 : Math.ceil(dist * 0.6) + (planet === null ? 0 : 2);
       if (cost > n.fuel) throw new Error('Not enough fuel.');
+      // Encounter lifetimes belong to physical travel, not to map/display switches.
+      // Preserve revealed places and discoveries while discarding encounters on exit.
+      let cleared = false;
+      const clearEvents = body => {
+        if (Array.isArray(body?.events) && body.events.length) { body.events = []; cleared = true; }
+      };
+      if (!same) {
+        clearEvents(from);
+        for (const body of from.planets || []) clearEvents(body);
+      } else if (n.planet !== null && n.planet !== planet) {
+        clearEvents(from.planets?.[n.planet]);
+      }
+      if (cleared) state.atlas.revision++;
       n.fuel -= cost; n.daysElapsed += days; n.system = system; n.planet = planet;
+      // Travel drives the shared read-only player display, not the DM's editing viewport.
+      n.mapView = planet === null ? 'system' : 'planet';
       log(room, `${session.name} navigated to system ${system}, planet ${planet ?? 'orbit'} (${days} days, ${cost} fuel).`);
+      break;
+    }
+    case 'atlasMapView': {
+      if (!roleAllowed(session, 'pilot', 'captain')) throw new Error('Pilot, Captain or DM required.');
+      const mapView = payload.view;
+      if (!['universe', 'system', 'planet'].includes(mapView)) throw new Error('Invalid map view.');
+      const n = state.ship.navigation;
+      if (mapView !== 'universe') {
+        const system = state.atlas?.systems?.[n.system];
+        if (!system || (session.role !== 'dm' && !system.revealed)) throw new Error('Current system not available to players.');
+        if (mapView === 'planet' && (n.planet === null || !system.planets?.[n.planet] || (session.role !== 'dm' && !system.planets[n.planet].revealed))) throw new Error('Current planet not available to players.');
+      }
+      n.mapView = mapView;
+      // Changing the display does not alter ship position, travel days or fuel.
       break;
     }
     case 'changeRole': {

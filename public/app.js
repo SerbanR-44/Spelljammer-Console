@@ -16,6 +16,9 @@ let state = null;
 let stream = null;
 let activeTab = 'overview';
 let requestInFlight = false;
+let pilotDestinationSystem = null;
+let pilotDestinationPlanet = null;
+let pilotLastSystem = null;
 
 const TAB_LABELS = {
   'atlas-dm': 'DM Universe Map', overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
@@ -26,7 +29,7 @@ const TAB_ICONS = { overview:'◈', bridge:'⌁', pilot:'⌖', gunner:'⊹', eng
 const TAB_DESCRIPTIONS = {
   overview: 'Live ship status, crew presence, weapons, and your assigned orders.',
   bridge: 'Issue private orders and coordinate the crew.',
-  pilot: 'Set heading, speed, maneuver, and the firing side presented to the enemy.',
+  pilot: 'Set helm controls, choose destinations, and control the shared Player Map.',
   gunner: 'Choose a target, check firing solutions, and operate the weapons.',
   engineer: 'Monitor system integrity and spend supplies on repairs.',
   lookout: 'Review only the Hull, Shields, AC, systems, and weapon names the DM has disclosed.',
@@ -243,6 +246,34 @@ function renderBridge() {
 
 function renderPilot() {
   const speeds = Array.from({length: state.pilot.maxSpeed + 1}, (_, i) => i);
+  const nav = state.ship.navigation || {};
+  const systems = state.atlas?.systems || [];
+  const current = systems[nav.system];
+  if (pilotLastSystem !== nav.system) { pilotDestinationPlanet = null; pilotLastSystem = nav.system; }
+  const revealedSystems = systems.map((system, index) => ({...system, index})).filter(system => system.revealed);
+  if (pilotDestinationSystem === null || !revealedSystems.some(system => system.index === pilotDestinationSystem)) {
+    pilotDestinationSystem = revealedSystems.some(system => system.index === nav.system) ? nav.system : (revealedSystems[0]?.index ?? null);
+  }
+  const destination = systems[pilotDestinationSystem];
+  const planets = (current?.planets || []).map((planet, index) => ({...planet, index})).filter(planet => planet.revealed);
+  if (pilotDestinationPlanet !== null && !planets.some(p => p.index === pilotDestinationPlanet)) pilotDestinationPlanet = null;
+  const selectedPlanet = planets.find(p => p.index === pilotDestinationPlanet);
+  const distance = destination && current ? Math.hypot(destination.x - current.x, destination.y - current.y) : 0;
+  const systemFuel = pilotDestinationSystem === nav.system ? (nav.planet === null ? 0 : 2) : Math.ceil(distance * .6);
+  const systemDays = pilotDestinationSystem === nav.system ? (nav.planet === null ? 0 : 1) : Math.ceil(distance / Math.max(1, Number(nav.travelSpeed) || 12));
+  const alreadyAtPlanet = pilotDestinationPlanet !== null && pilotDestinationPlanet === nav.planet;
+  const planetFuel = alreadyAtPlanet ? 0 : 2;
+  const viewText = nav.mapView === 'planet' ? 'Current planet' : nav.mapView === 'system' ? 'Current system' : 'Universe';
+  const position = current?.revealed ? `${escapeHtml(current.name)}${nav.planet !== null && current?.planets?.[nav.planet]?.revealed ? ' / ' + escapeHtml(current.planets[nav.planet].name) : ' (system orbit)'}` : 'Undiscovered system';
+  const navigationPanel = `<article class="card full" id="pilot-navigation"><h3>🌌 Player Universe Map · Pilot Navigation</h3>
+    <p class="subtle">Shared display: <strong>${viewText}</strong> · Current position: <strong>${position}</strong></p>
+    <p class="subtle">Warp speed: ${Number(nav.travelSpeed || 12).toFixed(1)} units/day · Fuel: ${Number(nav.fuel || 0)}/${Number(nav.maxFuel || 100)}</p>
+    <div class="pilot-navigation-actions"><button type="button" data-action="pilot-show-universe">🌌 Universe Map</button><button type="button" data-action="pilot-show-system" ${!current?.revealed ? 'disabled' : ''}>View Current System</button><a href="/player-map.html" target="_blank" rel="noopener">Open Player Display ↗</a></div>
+    <div class="field-grid"><label>Revealed destination systems<select id="pilot-destination-system" ${!revealedSystems.length ? 'disabled' : ''}>${revealedSystems.map(system => option({value:system.index,label:system.name},pilotDestinationSystem)).join('')}</select></label>
+    <div><p class="subtle">${!revealedSystems.length ? 'The DM must reveal a system first.' : systemDays === 0 && systemFuel === 0 ? 'Already in this system orbit. Press Travel to show its map.' : `Estimated journey: ${systemDays} day(s), ${systemFuel} fuel.`}</p><button type="button" data-action="pilot-travel-system" ${!destination || systemFuel > nav.fuel ? 'disabled' : ''}>Travel to System</button></div></div>
+    <div class="field-grid"><label>Revealed planets in current system<select id="pilot-destination-planet" ${!planets.length ? 'disabled' : ''}><option value="">Choose a planet…</option>${planets.map(p => option({value:p.index,label:p.name},pilotDestinationPlanet)).join('')}</select></label>
+    <div><p class="subtle">${!planets.length ? 'No revealed planets in this system.' : !selectedPlanet ? 'Choose a planet to approach.' : alreadyAtPlanet ? 'Ship is already at this planet.' : `Planet approach: 1 day, ${planetFuel} fuel.`}</p><button type="button" data-action="pilot-travel-planet" ${!selectedPlanet || planetFuel > nav.fuel ? 'disabled' : ''}>Travel to Planet</button></div></div>
+    <p class="subtle">Travel spends fuel and advances campaign time. Universe Map and View Current System change only the player display, not the ship's position. The DM map remains independent.</p></article>`;
   return `<div class="content-grid">${armorClassCard('Helm Armor Class effect')}<form id="pilot-form" class="card wide"><h3>Pilot station</h3><div class="field-grid">
     <label>Heading<select name="heading">${['N','NE','E','SE','S','SW','W','NW'].map(v => option(v, state.pilot.heading)).join('')}</select></label>
     <label>Speed<select name="speed">${speeds.map(v => option(v, state.pilot.speed)).join('')}</select></label>
@@ -250,7 +281,7 @@ function renderPilot() {
     <label>Presented firing side<select name="engagementSide">${['Front','Port','Starboard'].map(v => option(v, state.pilot.engagementSide)).join('')}</select></label>
   </div><button type="submit">Apply helm settings</button></form>
   <article class="card"><h3>Helm restrictions</h3><p class="subtle">Maximum speed changes with Helm integrity: 100% → 8, 75% → 6, 50% → 4, 25% → 2, destroyed → 0.</p><p class="subtle">Evasive Action adds +1 AC at speed 1–4 and +2 AC at speed 5–8. Speed 0, another maneuver, or a destroyed Helm adds no Evasion AC.</p><strong>Current maximum: ${state.pilot.maxSpeed}</strong></article>
-  <article class="card full"><h3>Weapons affected by flight profile</h3><div class="system-grid">${state.ship.weapons.map(w => `<div class="system"><strong>${escapeHtml(w.name)}</strong><div class="subtle">To Hit ${signed(w.attackModifier)} · ${escapeHtml(w.effectiveDamage)} · ${escapeHtml(w.mount)}</div><div class="subtle">Base ${signed(w.bonusBreakdown.baseToHit)} · Pilot ${signed(w.bonusBreakdown.pilotToHit)} · Ship ${signed(w.bonusBreakdown.shipToHit)} · Weapon Controls ${signed(w.bonusBreakdown.systemToHit)} · Upgrades ${signed(w.bonusBreakdown.weaponToHit)}</div></div>`).join('')}</div></article></div>`;
+  ${navigationPanel}<article class="card full"><h3>Weapons affected by flight profile</h3><div class="system-grid">${state.ship.weapons.map(w => `<div class="system"><strong>${escapeHtml(w.name)}</strong><div class="subtle">To Hit ${signed(w.attackModifier)} · ${escapeHtml(w.effectiveDamage)} · ${escapeHtml(w.mount)}</div><div class="subtle">Base ${signed(w.bonusBreakdown.baseToHit)} · Pilot ${signed(w.bonusBreakdown.pilotToHit)} · Ship ${signed(w.bonusBreakdown.shipToHit)} · Weapon Controls ${signed(w.bonusBreakdown.systemToHit)} · Upgrades ${signed(w.bonusBreakdown.weaponToHit)}</div></div>`).join('')}</div></article></div>`;
 }
 
 function renderGunner() {
@@ -719,6 +750,9 @@ contentEl.addEventListener('submit', async event => {
 
 contentEl.addEventListener('change', async event => {
   const input = event.target;
+  if (input.id === 'pilot-destination-system') pilotDestinationSystem = Number(input.value);
+  if (input.id === 'pilot-destination-planet') pilotDestinationPlanet = input.value === '' ? null : Number(input.value);
+  if (['pilot-destination-system','pilot-destination-planet'].includes(input.id)) { render(); return; }
   if (input.matches('[data-reveal]')) await action('dmSetReveal', { enemyId: input.dataset.enemy, field: input.dataset.reveal, value: input.checked });
   if (input.matches('[data-reveal-system]')) await action('dmSetReveal', { enemyId: input.dataset.enemy, field: 'system', systemId: input.dataset.revealSystem, value: input.checked });
   if (input.matches('[data-drone-assignment]')) await action('dmAssignDroneController', { droneId: input.dataset.droneAssignment, sessionId: input.value });
@@ -734,6 +768,17 @@ contentEl.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const kind = button.dataset.action, id = button.dataset.id, enemyId = button.dataset.enemy, droneId = button.dataset.drone, weaponId = button.dataset.weapon, systemId = button.dataset.system, templateId = button.dataset.template;
+  if (kind === 'pilot-show-universe') { await action('atlasMapView', {view:'universe'}); return; }
+  if (kind === 'pilot-show-system') { await action('atlasMapView', {view:'system'}); return; }
+  if (kind === 'pilot-travel-system' && pilotDestinationSystem !== null) {
+    await action('atlasTravel', {system:pilotDestinationSystem, planet:null});
+    pilotDestinationPlanet = null;
+    return;
+  }
+  if (kind === 'pilot-travel-planet' && pilotDestinationPlanet !== null) {
+    await action('atlasTravel', {system:state.ship.navigation.system, planet:pilotDestinationPlanet});
+    return;
+  }
   if (kind === 'change-role') {
     const values = await modalFields('Change role', [{name:'role',label:'Role',type:'select',options:state.roles,value:state.me.role}]);
     if (values) await action('changeRole', values);

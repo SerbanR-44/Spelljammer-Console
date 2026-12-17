@@ -1,3 +1,16 @@
+# Pilot-controlled Player Map (latest update)
+
+The **Pilot** station (also available to Captain and DM) now includes the shared Player Map navigation controls:
+
+1. Use **Universe Map** to show the full revealed galaxy on the separate read-only player display (`/player-map.html`). This does not move the ship or spend fuel.
+2. Choose any **revealed system** in the destination list and select **Travel to System**. The server applies the trip's travel time and fuel cost, updates the ship's position and switches the player display to that system's map.
+3. Select a **revealed planet in the current system** and select **Travel to Planet**. The ship travels there and the player display switches to its planetary view. A planet approach costs 1 day and 2 fuel, unless already at that planet.
+4. Use **View Current System** to return the player display to the ship's system without traveling, or **Universe Map** to show the galaxy again.
+
+All travel and display choices are shared across the multiplayer room and persist in the ship navigation save state. The DM Atlas remains independently navigable and retains its Workshop, discovery/reveal controls, ship and celestial customization tools. The player display remains read-only and never reveals undiscovered systems or planets. The original DM Atlas travel controls remain available. Travel uses the existing server-validated fuel and warp speed calculations.
+
+The player display requires a browser session joined to the same room. For a separate screen, open **Open Player Display** from the Pilot station or from the DM Universe Map. Deploy all updated files together on GitHub/Render.
+
 
 ## v6.15.0 — DM enemy attacks
 
