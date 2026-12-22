@@ -7,6 +7,8 @@ const crypto = require('crypto');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const rooms = new Map();
+const QUEST_BANK = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'quest-bank.json'), 'utf8'));
+
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROLES = ['captain', 'pilot', 'gunner', 'engineer', 'lookout', 'drone_controller', 'crew'];
 const MANEUVER_MODIFIERS = {
@@ -66,6 +68,7 @@ function defaultState(shipName = 'The Astral Wren') {
       upgrades: []
     },
     atlas: { systems: [], revision: 0 },
+    quests: [],
     upgradeLibrary: [],
     pilot: { speed: 0, maneuver: 'Hold Course', heading: 'N', engagementSide: 'Front' },
     enemies: [],
@@ -362,6 +365,7 @@ function stateFor(room, session) {
     drones: state.drones.map(drone => ({ ...droneView(drone, session), initiative: state.combatTracker.initiatives[drone.id] ?? null })),
     dronePresets: isDm ? state.dronePresets : [],
     templates: isDm ? state.templates : [],
+    quests: isDm ? (state.quests || []) : (state.quests || []).filter(q => q.revealed && state.atlas?.systems?.[q.systemIndex]?.revealed && (q.planetIndex === null || state.atlas.systems[q.systemIndex].planets?.[q.planetIndex]?.revealed)).map(q => ({id:q.id,systemIndex:q.systemIndex,planetIndex:q.planetIndex,scope:q.scope,title:q.title,description:q.description,reward:q.reward,status:q.status})),
     upgradeLibrary: isDm ? state.upgradeLibrary : [],
     orders: state.orders.filter(o => isDm || session.role === 'captain' || o.toSession === session.id || o.toRole === session.role),
     log: state.log.slice(-100),
@@ -670,6 +674,7 @@ function normalizeCombatTracker(raw = {}, enemies = [], drones = []) {
 function migrateState(raw, fallbackName) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid save file.');
   const fresh = defaultState(raw.ship?.name || fallbackName);
+  fresh.quests = Array.isArray(raw.quests) ? raw.quests.slice(0,5000).map(q => ({id:text(q.id,100),systemIndex:Number(q.systemIndex),planetIndex:q.planetIndex===null?null:Number(q.planetIndex),scope:text(q.scope,20),title:text(q.title,120),description:text(q.description,2000),reward:text(q.reward,300),status:['Available','Active','Completed'].includes(q.status)?q.status:'Available',revealed:Boolean(q.revealed),custom:Boolean(q.custom)})) : [];
   fresh.atlas = raw.atlas && Array.isArray(raw.atlas.systems) ? raw.atlas : fresh.atlas;
   const ship = raw.ship || {};
   const sourceShieldMax = typeof ship.shields === 'number' ? (ship.shieldsMax ?? ship.shields) : (ship.shields?.max ?? fresh.ship.shields.max);
@@ -723,9 +728,49 @@ function handleAction(room, session, type, payload = {}) {
       const systems = payload.systems;
       if (!systems.every(s => s && typeof s.name === 'string' && s.name.length <= 100 && Number.isFinite(s.x) && Number.isFinite(s.y) && s.x >= 0 && s.x <= 100 && s.y >= 0 && s.y <= 100 && Array.isArray(s.planets) && s.planets.length >= 0 && s.planets.length <= 4 && (!s.celestialType || ['star','blackhole','nebula'].includes(s.celestialType)) && (s.celestialType !== 'nebula' || s.planets.length === 0) && (!s.stars || (Array.isArray(s.stars) && s.stars.length <= 3 && s.stars.every(c => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c)))) && s.planets.every(p => p && typeof p.name === 'string' && (!p.moons || (Array.isArray(p.moons) && p.moons.length <= 8 && p.moons.every(m => m && typeof m.name === 'string' && m.name.length <= 60)))))) throw new Error('Invalid atlas system.');
       state.atlas = { systems: structuredClone(systems), revision: (state.atlas?.revision || 0) + 1 };
-      if (!systems[state.ship.navigation.system]?.planets[state.ship.navigation.planet] && state.ship.navigation.planet !== null) state.ship.navigation.planet = null;
+          const existingQuestIds = new Set((state.quests || []).map(q => q.id));
+        for (const template of QUEST_BANK) {
+          const sys = systems[template.slot];
+          const hab = (sys?.planets || []).map((p,i) => ({p,i})).filter(x => x.p.hab === true);
+          if (!hab.length || existingQuestIds.has(template.id)) continue;
+          const pi = template.scope === 'system' ? null : hab[(Number(template.id.slice(-2))-1) % hab.length].i;
+          state.quests.push({id:template.id,systemIndex:template.slot,planetIndex:pi,scope:template.scope,title:template.title,description:template.description,reward:template.reward,status:'Available',revealed:false,custom:false});
+        }
+    if (!systems[state.ship.navigation.system]?.planets[state.ship.navigation.planet] && state.ship.navigation.planet !== null) state.ship.navigation.planet = null;
       break;
     }
+      case 'dmQuestUpsert': {
+        requireDm(session);
+        const si=Number(payload.systemIndex), pi=payload.planetIndex===null?null:Number(payload.planetIndex);
+        const system=state.atlas?.systems?.[si];
+        if (!Number.isInteger(si) || !system || !(system.planets||[]).some(p=>p.hab===true)) throw new Error('Select a system with a habitable planet.');
+        if (pi!==null && (!Number.isInteger(pi) || !system.planets?.[pi]?.hab)) throw new Error('Select a habitable planet.');
+        const existing=(state.quests||[]).find(q=>q.id===payload.id);
+        if (existing && !existing.custom) throw new Error('Built-in quests cannot be overwritten.');
+        const title=text(payload.title,120), description=text(payload.description,2000), reward=text(payload.reward,300);
+        if (!title || !description) throw new Error('Quest title and description are required.');
+        const quest={id:existing?.id||id('quest'),systemIndex:si,planetIndex:pi,scope:pi===null?'system':'planet',title,description,reward,status:existing?.status||'Available',revealed:existing?.revealed||false,custom:true};
+        if(existing) Object.assign(existing,quest); else state.quests.push(quest);
+        break;
+      }
+      case 'dmQuestUpdate': {
+        requireDm(session);
+        const quest=(state.quests||[]).find(q=>q.id===payload.id);
+        if(!quest) throw new Error('Quest not found.');
+        if(payload.revealed!==undefined) quest.revealed=Boolean(payload.revealed);
+        if(payload.status!==undefined) {
+          if(!['Available','Active','Completed'].includes(payload.status)) throw new Error('Invalid quest status.');
+          quest.status=payload.status;
+        }
+        break;
+      }
+      case 'dmQuestDelete': {
+        requireDm(session);
+        const quest=(state.quests||[]).find(q=>q.id===payload.id);
+        if(!quest?.custom) throw new Error('Only custom quests can be deleted.');
+        state.quests=state.quests.filter(q=>q.id!==quest.id);
+        break;
+      }
     case 'atlasFuel': {
       if (session.role !== 'dm') throw new Error('DM access required.');
       const n = state.ship.navigation;
@@ -1513,11 +1558,15 @@ function handleAction(room, session, type, payload = {}) {
       requireDm(session);
       const upgradeLibrary = state.upgradeLibrary.map(preset => normalizeUpgradePreset(preset, preset));
       const templates = state.templates.map(template => normalizeTemplate(template, template));
-      const dronePresets = state.dronePresets.map(preset => normalizeDronePreset(preset, preset));
+      const preservedQuests = structuredClone(state.quests || []);
+    const preservedAtlas = structuredClone(state.atlas);
+    const dronePresets = state.dronePresets.map(preset => normalizeDronePreset(preset, preset));
       room.state = defaultState(payload.shipName || state.ship.name);
       room.state.upgradeLibrary = upgradeLibrary;
       room.state.templates = templates;
       room.state.dronePresets = dronePresets;
+    room.state.quests = preservedQuests;
+    room.state.atlas = preservedAtlas;
       log(room, 'DM started a new encounter.');
       break;
     }

@@ -21,10 +21,10 @@ let pilotDestinationPlanet = null;
 let pilotLastSystem = null;
 
 const TAB_LABELS = {
-  'atlas-dm': 'DM Universe Map', overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
+  'atlas-dm': 'DM Universe Map', quests: 'Quests', overview: 'Ship', bridge: 'Bridge', pilot: 'Pilot', gunner: 'Gunner', engineer: 'Engineer', lookout: 'Lookout', 'drone-controller': 'Drone Controller', enemies: 'Enemies', drones: 'Drones', 'drone-presets': 'Drone Presets', combat: 'Combat Tracker', workshop: 'DM Workshop', library: 'Upgrade Library', templates: 'Enemy Presets', saves: 'Saves', log: 'Log'
 };
 
-const TAB_ICONS = { overview:'◈', bridge:'⌁', pilot:'⌖', gunner:'⊹', engineer:'⬡', lookout:'◉', 'drone-controller':'◈', enemies:'◆', drones:'✣', 'drone-presets':'▤', combat:'⚔', workshop:'⚙', library:'◇', templates:'▦', saves:'⇩', log:'≡' };
+const TAB_ICONS = { quests:'✦', overview:'◈', bridge:'⌁', pilot:'⌖', gunner:'⊹', engineer:'⬡', lookout:'◉', 'drone-controller':'◈', enemies:'◆', drones:'✣', 'drone-presets':'▤', combat:'⚔', workshop:'⚙', library:'◇', templates:'▦', saves:'⇩', log:'≡' };
 
 const TAB_DESCRIPTIONS = {
   overview: 'Live ship status, crew presence, weapons, and your assigned orders.',
@@ -177,6 +177,7 @@ function render() {
     return;
   }
   contentEl.innerHTML = `<header class="tab-header"><div><p class="eyebrow">${escapeHtml(state.me.role)} station</p><h2>${escapeHtml(TAB_LABELS[activeTab])}</h2></div><p>${escapeHtml(TAB_DESCRIPTIONS[activeTab] || '')}</p></header>${renderTab(activeTab)}`;
+  if(activeTab==='quests'){const f=document.getElementById('quest-system-filter');if(f)f.value=questSystemFilter;updateQuestPlanetOptions();}
 }
 
 function renderSummary() {
@@ -200,9 +201,37 @@ function armorClassCard(title = 'Player-ship Armor Class') {
 }
 
 function renderTab(tab) {
-  const renderers = { 'atlas-dm': () => `<div style="margin:0 0 12px"><a href="/player-map.html" target="_blank" rel="noopener" style="display:inline-block;padding:10px 16px;border:1px solid #4c6895;border-radius:8px;color:#eaf3ff;background:#1b3053">Open Read-Only Player Map on Another Screen ↗</a></div><iframe id="atlas-frame" title="DM Universe Map" src="/atlas.html?view=dm" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
+  const renderers = { 'atlas-dm': () => `<div style="margin:0 0 12px"><a href="/player-map.html" target="_blank" rel="noopener" style="display:inline-block;padding:10px 16px;border:1px solid #4c6895;border-radius:8px;color:#eaf3ff;background:#1b3053">Open Read-Only Player Map on Another Screen ↗</a></div><iframe id="atlas-frame" title="DM Universe Map" src="/atlas.html?view=dm" style="width:100%;height:1050px;border:0;border-radius:12px"></iframe>`, quests: renderQuests, overview: renderOverview, bridge: renderBridge, pilot: renderPilot, gunner: renderGunner, engineer: renderEngineer, lookout: renderLookout, 'drone-controller': renderDroneController, enemies: renderEnemies, drones: renderDrones, 'drone-presets': renderDronePresets, combat: renderCombatTracker, workshop: renderWorkshop, library: renderUpgradeLibrary, templates: renderTemplates, saves: renderSaves, log: renderLog };
   return (renderers[tab] || renderOverview)();
 }
+
+  let questSystemFilter='all';
+  function renderQuests() {
+    const dm=state.me.role==='dm', systems=state.atlas?.systems||[], quests=state.quests||[];
+    const eligible=systems.map((s,i)=>({s,i})).filter(({s})=>s?.planets?.some(p=>p.hab===true) && (dm||s.revealed));
+    const options=eligible.map(({s,i})=>`<option value="${i}" ${String(questSystemFilter)===String(i)?'selected':''}>${escapeHtml(s.name)}</option>`).join('');
+    const create=dm?`<article class="card full"><h3>DM Quest Workshop</h3><p class="subtle">Create a custom quest. Select a system with a habitable world, then choose system orbit or a habitable planet. New quests start hidden.</p><form id="quest-create-form"><div class="field-grid"><label>System<select id="quest-create-system" name="systemIndex" required>${options}</select></label><label>Location<select id="quest-create-planet" name="planetIndex"></select></label><label>Quest title<input name="title" maxlength="120" required></label><label>Reward<input name="reward" maxlength="300" placeholder="Gold, materials, equipment..."></label></div><label>Quest description<textarea name="description" rows="4" maxlength="2000" required></textarea></label><button type="submit">Add hidden quest</button></form></article>`:'';
+    const chosen=eligible.filter(({i})=>questSystemFilter==='all'||String(i)===String(questSystemFilter));
+    const sections=chosen.map(({s,i})=>{
+      const group=quests.filter(q=>q.systemIndex===i && (dm||q.revealed));
+      if(!dm&&!group.length)return '';
+      const locations=[{name:'System / Orbit',pi:null},...s.planets.map((p,j)=>({name:p.name,pi:j})).filter(({pi})=>s.planets[pi].hab===true && (dm||s.planets[pi].revealed))];
+      const cards=locations.map(({name,pi})=>{
+        const list=group.filter(q=>q.planetIndex===pi);
+        if(!dm&&!list.length)return '';
+        const items=list.map(q=>`<div class="quest-entry"><div class="row"><strong>${escapeHtml(q.title)}</strong><span class="tag ${q.revealed?'good':''}">${dm?(q.revealed?'Revealed':'Hidden'):escapeHtml(q.status)}</span></div><p>${escapeHtml(q.description)}</p><p class="subtle"><b>Reward:</b> ${escapeHtml(q.reward||'DM discretion')} · <b>Status:</b> ${escapeHtml(q.status)}</p>${dm?`<div class="quest-controls"><button type="button" class="compact ${q.revealed?'ghost':''}" data-action="quest-reveal" data-id="${escapeHtml(q.id)}" data-value="${!q.revealed}">${q.revealed?'Hide from players':'Reveal to players'}</button><select aria-label="Quest status" data-quest-status="${escapeHtml(q.id)}">${['Available','Active','Completed'].map(v=>`<option ${v===q.status?'selected':''}>${v}</option>`).join('')}</select>${q.custom?`<button type="button" class="compact" data-action="quest-edit" data-id="${escapeHtml(q.id)}">Edit</button><button type="button" class="compact danger" data-action="quest-delete" data-id="${escapeHtml(q.id)}">Delete</button>`:''}</div>`:''}</div>`).join('');
+        return `<details class="quest-location" ${list.length?'open':''}><summary>${escapeHtml(name)} <span class="tag">${list.length} quests</span></summary>${items||'<p class="subtle">No quests here.</p>'}</details>`;
+      }).join('');
+      return `<article class="card full quest-system"><h3>${escapeHtml(s.name)} <span class="tag">${group.length} quests</span></h3>${cards}</article>`;
+    }).join('');
+    return `<div class="content-grid"><article class="card full"><h3>✦ Quest Journal</h3><p class="subtle">${dm?'Only quests you reveal are sent to players.':'Only quests revealed by your Dungeon Master appear here.'}</p><label>Filter by system<select id="quest-system-filter"><option value="all">All systems</option>${options}</select></label></article>${create}${sections||'<article class="card full"><p class="subtle">No available quests yet.</p></article>'}</div>`;
+  }
+  function updateQuestPlanetOptions() {
+    const si=Number(document.getElementById('quest-create-system')?.value);
+    const select=document.getElementById('quest-create-planet'); if(!select)return;
+    const planets=state.atlas?.systems?.[si]?.planets||[];
+    select.innerHTML='<option value="">System / Orbit</option>'+planets.map((p,i)=>p.hab===true?`<option value="${i}">${escapeHtml(p.name)}</option>`:'').join('');
+  }
 
 function renderOverview() {
   const crew = state.players.map(p => `<div class="list-item"><div class="row"><strong>${escapeHtml(p.name)}</strong><span class="tag ${p.connected ? 'good' : ''}">${escapeHtml(p.role)} · ${p.connected ? 'online' : 'offline'}</span></div>${state.me.id === p.id && state.me.role !== 'dm' ? `<button class="compact ghost" data-action="change-role">Change my role</button>` : ''}</div>`).join('');
@@ -729,6 +758,7 @@ document.addEventListener('focusout', event => {
 
 contentEl.addEventListener('submit', async event => {
   event.preventDefault();
+  if(event.target.id==='quest-create-form'){const d=Object.fromEntries(new FormData(event.target));await action('dmQuestUpsert',{systemIndex:Number(d.systemIndex),planetIndex:d.planetIndex===''?null:Number(d.planetIndex),title:d.title,description:d.description,reward:d.reward});return;}
   if (event.target.id === 'pilot-form') {
     const data = Object.fromEntries(new FormData(event.target));
     data.speed = Number(data.speed);
@@ -755,6 +785,9 @@ contentEl.addEventListener('submit', async event => {
 
 contentEl.addEventListener('change', async event => {
   const input = event.target;
+  if(input.id==='quest-system-filter'){questSystemFilter=input.value;render();return;}
+  if(input.id==='quest-create-system'){updateQuestPlanetOptions();return;}
+  if(input.matches('[data-quest-status]')){await action('dmQuestUpdate',{id:input.dataset.questStatus,status:input.value});return;}
   if (input.id === 'pilot-destination-system') pilotDestinationSystem = Number(input.value);
   if (input.id === 'pilot-destination-planet') pilotDestinationPlanet = input.value === '' ? null : Number(input.value);
   if (['pilot-destination-system','pilot-destination-planet'].includes(input.id)) { render(); return; }
@@ -773,6 +806,9 @@ contentEl.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const kind = button.dataset.action, id = button.dataset.id, enemyId = button.dataset.enemy, droneId = button.dataset.drone, weaponId = button.dataset.weapon, systemId = button.dataset.system, templateId = button.dataset.template;
+  if(kind==='quest-reveal'){await action('dmQuestUpdate',{id,revealed:button.dataset.value==='true'});return;}
+  if(kind==='quest-delete'&&confirm('Delete this custom quest?')){await action('dmQuestDelete',{id});return;}
+  if(kind==='quest-edit'){const q=state.quests.find(q=>q.id===id);if(!q)return;const title=prompt('Quest title',q.title);if(title===null)return;const description=prompt('Quest description',q.description);if(description===null)return;const reward=prompt('Quest reward',q.reward);if(reward===null)return;await action('dmQuestUpsert',{...q,title,description,reward});return;}
   if (kind === 'pilot-show-universe') { await action('atlasMapView', {view:'universe'}); return; }
   if (kind === 'pilot-show-system') { await action('atlasMapView', {view:'system'}); return; }
   if (kind === 'pilot-travel-system' && pilotDestinationSystem !== null) {
