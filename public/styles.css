@@ -37,3 +37,6 @@ label{display:grid;gap:7px;color:#b8c8d3;font-size:12px;font-weight:700;letter-s
 .enemy-fold[open]>summary{margin-bottom:10px}
 @media(max-width:900px){.summary-grid{grid-template-columns:repeat(4,minmax(145px,1fr))}}
 @media(max-width:560px){.summary-grid{grid-template-columns:repeat(4,minmax(132px,1fr))}}
+
+/* Quest Journal nested collapsible navigation */
+.quest-tree{display:grid;gap:10px;margin-top:18px}.quest-branch,.quest-leaf{border:1px solid #476080;border-radius:10px;margin:7px 0;background:rgba(18,35,60,.55);overflow:hidden}.quest-branch>summary,.quest-leaf>summary{cursor:pointer;padding:12px 14px;font-weight:650;list-style:revert;display:list-item;list-style-position:inside}.quest-branch>summary:hover,.quest-leaf>summary:hover{background:rgba(110,155,220,.15)}.quest-system>summary{font-size:1.1rem;background:rgba(70,110,165,.17)}.quest-nested{padding:3px 12px 12px 22px}.quest-leaf{background:rgba(10,23,44,.4)}.quest-body{padding:4px 16px 16px}.quest-body p{margin:8px 0}.quest-tree .tag{float:right;margin-left:8px}@media(max-width:600px){.quest-nested{padding-left:9px;padding-right:6px}.quest-branch>summary,.quest-leaf>summary{padding:12px 8px}}

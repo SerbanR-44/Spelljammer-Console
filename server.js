@@ -50,33 +50,17 @@ function defaultSystems() {
   ];
 }
 
-const QUEST_TEMPLATES = [
- ['planet','The Vanished Surveyors','Find a missing survey team beyond the settled frontier.','Recover the survey log and escort any survivors.','Rare minerals and 300 gp'],
- ['planet','The Silent Village','Investigate a settlement that stopped answering magical messages.','Discover the cause and restore communication.','500 gp and local favor'],
- ['planet','Roots of the Old World','Track a strange growth threatening farms and water supplies.','Identify its origin and contain it.','Healing herbs and 350 gp'],
- ['planet','The Broken Oath','Settle a dispute between rival planetary guilds.','Find evidence and negotiate a durable agreement.','Guild access and 400 gp'],
- ['planet','The Sunken Vault','Explore a newly exposed ancient vault.','Retrieve its map without triggering the wards.','Arcane component and 450 gp'],
- ['planet','The Beast Below','Protect travelers from a creature displaced by mining.','Resolve the threat and identify its habitat.','500 gp and crafted hide'],
- ['planet','The False Heir','Unmask an impostor influencing the local governor.','Find proof and protect a witness.','600 gp and political contact'],
- ['planet','The Ember Harvest','Secure an endangered alchemical harvest before a storm.','Gather samples and return them safely.','Rare reagents and 300 gp'],
- ['system','The Ghost Beacon','Trace a distress signal from a drifting vessel.','Board the ship and recover its flight recorder.','Salvage rights and 450 gp'],
- ['system','Corsair Intercept','Stop raiders targeting merchant ships in the system.','Locate the raider route and protect a convoy.','700 gp and trade reputation'],
- ['system','The Shattered Ring','Navigate dangerous debris surrounding an orbital ruin.','Retrieve the sealed navigation core.','Ship parts and 500 gp'],
- ['system','The Stolen Cargo','Find a cargo pod stolen during a transfer in orbit.','Follow the transponder and recover the cargo.','550 gp'],
- ['system','A Star Gone Quiet','Investigate an abandoned orbital research station.','Restore its power and extract the research.','Magical charts and 600 gp'],
- ['linked','The Smuggler’s Trail','Follow contraband from a planetary port to a hidden orbital cache.','Identify the supplier on the planet and seize the cache in space.','750 gp and merchant favor'],
- ['linked','The Falling Star','Investigate strange fragments falling on inhabited land.','Study the impact site and intercept the source in orbit.','Meteoric metal and 800 gp']
-];
+const QUEST_TEMPLATES = [["planet", "Missing Surveyors", "Find a missing expedition", "Return the survey log", "300 gp"], ["planet", "Silent Settlement", "Investigate a silent village", "Restore communications", "500 gp"], ["planet", "Ancient Roots", "Study a spreading magical blight", "Contain the blight", "350 gp"], ["planet", "Broken Treaty", "Resolve a dispute between local factions", "Secure a treaty", "400 gp"], ["planet", "Sunken Vault", "Explore a newly exposed vault", "Recover the vault map", "450 gp"], ["planet", "The Beast Below", "Protect travelers from a displaced creature", "End the threat", "500 gp"], ["planet", "The False Heir", "Unmask an impostor in local government", "Find evidence", "600 gp"], ["planet", "Ember Harvest", "Gather rare alchemical ingredients", "Deliver samples", "300 gp"], ["system", "Ghost Beacon", "Trace a distress signal in space", "Recover a flight recorder", "450 gp"], ["system", "Corsair Intercept", "Defend a merchant convoy", "Stop the raiders", "700 gp"], ["system", "Shattered Ring", "Explore a dangerous debris field", "Retrieve a navigation core", "500 gp"], ["system", "Stolen Cargo", "Find a stolen orbital shipment", "Recover cargo", "550 gp"], ["system", "Quiet Station", "Investigate an abandoned orbital station", "Extract its research", "600 gp"], ["linked", "Smuggler Trail", "Follow smugglers from port into orbit", "Identify the supplier and raid the cache", "750 gp"], ["linked", "Falling Star", "Investigate meteor fragments on the planet and their source in space", "Secure both sites", "800 gp"]];
 function seedQuests(state) {
-  if (!Array.isArray(state.quests)) state.quests = [];
-  (state.atlas?.systems || []).forEach((system, si) => {
-    const habitable = (system.planets || []).map((planet, pi) => ({planet,pi})).filter(({planet}) => planet.hab === true);
-    if (!habitable.length) return;
-    QUEST_TEMPLATES.forEach(([scope,title,hook,objective,reward],ti) => {
-      const qid = `atlas-${si}-${ti}`;
-      if (state.quests.some(q => q.id === qid)) return;
-      const target = habitable[ti % habitable.length];
-      state.quests.push({id:qid,systemIndex:si,planetIndex:target.pi,scope,title,hook: `${hook} (${system.name}, ${target.planet.name})`,objective,reward,visible:false,status:'Available',custom:false});
+  state.quests ||= [];
+  (state.atlas?.systems||[]).forEach((sys,si)=>{
+    const hab=(sys.planets||[]).map((p,pi)=>({p,pi})).filter(x=>x.p.hab===true);
+    if(!hab.length)return;
+    QUEST_TEMPLATES.forEach(([scope,title,hook,objective,reward],ti)=>{
+      const id=`atlas-${si}-${ti}`;
+      if(state.quests.some(q=>q.id===id))return;
+      const {p,pi}=hab[ti%hab.length];
+      state.quests.push({id,systemIndex:si,planetIndex:pi,scope,title,hook:`${hook} near ${p.name} in ${sys.name}.`,objective,reward,visible:false,status:'Available',custom:false});
     });
   });
 }
@@ -390,7 +374,7 @@ function stateFor(room, session) {
       if (!s.revealed) return { name: 'Undiscovered', revealed: false, planets: [], locations: [], events: [] };
       return { ...s, feature: undefined, locations: (s.locations || []).filter(l => l.revealed), events: (s.events || []).filter(e => e.revealed), planets: (s.planets || []).map(p => p.revealed ? { ...p, feature: undefined, moons: (p.moons || []).filter(m => m.revealed), locations: (p.locations || []).filter(l => l.revealed), events: (p.events || []).filter(e => e.revealed) } : { name: 'Undiscovered', revealed: false, locations: [], events: [] }) };
     }) },
-    quests: (state.quests || []).filter(q => isDm || q.visible).map(q => isDm ? q : ({...q, custom:undefined})),
+    quests: (state.quests||[]).filter(q=>isDm||q.visible),
     enemies: isDm ? state.enemies : state.enemies.map(e => sanitizeEnemyForPlayer(e, session.role)),
     drones: state.drones.map(drone => ({ ...droneView(drone, session), initiative: state.combatTracker.initiatives[drone.id] ?? null })),
     dronePresets: isDm ? state.dronePresets : [],
@@ -704,7 +688,7 @@ function migrateState(raw, fallbackName) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid save file.');
   const fresh = defaultState(raw.ship?.name || fallbackName);
   fresh.atlas = raw.atlas && Array.isArray(raw.atlas.systems) ? raw.atlas : fresh.atlas;
-  fresh.quests = Array.isArray(raw.quests) ? raw.quests.slice(0, 5000) : [];
+  fresh.quests = Array.isArray(raw.quests) ? raw.quests.slice(0,5000) : [];
   seedQuests(fresh);
   const ship = raw.ship || {};
   const sourceShieldMax = typeof ship.shields === 'number' ? (ship.shieldsMax ?? ship.shields) : (ship.shields?.max ?? fresh.ship.shields.max);
@@ -754,38 +738,35 @@ function handleAction(room, session, type, payload = {}) {
   switch (type) {
     case 'questUpdate': {
       requireDm(session);
-      const quest = (state.quests || []).find(q => q.id === payload.id);
-      if (!quest) throw new Error('Quest not found.');
-      if (typeof payload.visible === 'boolean') quest.visible = payload.visible;
-      if (['Available','Active','Completed','Failed'].includes(payload.status)) quest.status = payload.status;
+      const q=(state.quests||[]).find(q=>q.id===payload.id);
+      if(!q)throw new Error('Quest not found.');
+      if(typeof payload.visible==='boolean')q.visible=payload.visible;
+      if(['Available','Active','Completed','Failed'].includes(payload.status))q.status=payload.status;
       break;
     }
     case 'questCreate': {
       requireDm(session);
-      const si = Number(payload.systemIndex), pi = Number(payload.planetIndex);
-      const sys = state.atlas?.systems?.[si];
-      if (!sys || !sys.planets?.[pi]?.hab) throw new Error('Select a habitable planet.');
-      if ((state.quests || []).length >= 5000) throw new Error('Quest limit reached.');
-      const title = text(payload.title,100), hook = text(payload.hook,2000), reward = text(payload.reward,500);
-      if (!title || !hook || !reward) throw new Error('Title, quest and reward are required.');
-      const scope = ['planet','system','linked'].includes(payload.scope) ? payload.scope : 'planet';
+      const si=Number(payload.systemIndex),pi=Number(payload.planetIndex);
+      if(!state.atlas?.systems?.[si]?.planets?.[pi]?.hab)throw new Error('Select a habitable planet.');
+      if((state.quests||[]).length>=5000)throw new Error('Quest limit reached.');
+      const title=text(payload.title,100),hook=text(payload.hook,2000),reward=text(payload.reward,500);
+      if(!title||!hook||!reward)throw new Error('Title, quest and reward required.');
+      const scope=['planet','system','linked'].includes(payload.scope)?payload.scope:'planet';
       state.quests.push({id:id('quest'),systemIndex:si,planetIndex:pi,scope,title,hook,objective:hook,reward,visible:false,status:'Available',custom:true});
       break;
     }
     case 'questEdit': {
       requireDm(session);
-      const quest = (state.quests || []).find(q => q.id === payload.id && q.custom);
-      if (!quest) throw new Error('Custom quest not found.');
-      const title=text(payload.title,100), hook=text(payload.hook,2000), reward=text(payload.reward,500);
-      if (!title || !hook || !reward) throw new Error('Title, quest and reward are required.');
-      quest.title=title; quest.hook=hook; quest.objective=hook; quest.reward=reward;
-      break;
+      const q=(state.quests||[]).find(q=>q.id===payload.id&&q.custom);
+      if(!q)throw new Error('Custom quest not found.');
+      const title=text(payload.title,100),hook=text(payload.hook,2000),reward=text(payload.reward,500);
+      if(!title||!hook||!reward)throw new Error('Title, quest and reward required.');
+      Object.assign(q,{title,hook,objective:hook,reward});break;
     }
     case 'questDelete': {
       requireDm(session);
-      if (!(state.quests || []).some(q => q.id === payload.id && q.custom)) throw new Error('Custom quest not found.');
-      state.quests=state.quests.filter(q => q.id !== payload.id);
-      break;
+      if(!(state.quests||[]).some(q=>q.id===payload.id&&q.custom))throw new Error('Custom quest not found.');
+      state.quests=state.quests.filter(q=>q.id!==payload.id);break;
     }
     case 'atlasUpdate': {
       requireDm(session);

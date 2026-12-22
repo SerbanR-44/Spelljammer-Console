@@ -176,7 +176,10 @@ function render() {
     document.getElementById('atlas-frame').contentWindow.postMessage({source:'spelljammer-console',type:'sync',navigation:state.ship.navigation,shipName:state.ship.name,role:state.me.role,atlas:state.atlas},location.origin);
     return;
   }
+  const openQuestPaths = activeTab === 'quests' ? [...contentEl.querySelectorAll('details[open]')].map(d=>d.dataset.questPath).filter(Boolean) : [];
   contentEl.innerHTML = `<header class="tab-header"><div><p class="eyebrow">${escapeHtml(state.me.role)} station</p><h2>${escapeHtml(TAB_LABELS[activeTab])}</h2></div><p>${escapeHtml(TAB_DESCRIPTIONS[activeTab] || '')}</p></header>${renderTab(activeTab)}`;
+  if(activeTab==='quests')contentEl.querySelectorAll('.quest-tree details').forEach((d,i)=>d.dataset.questPath=String(i));
+  if(activeTab==='quests')contentEl.querySelectorAll('details[data-quest-path]').forEach(d=>{if(openQuestPaths.includes(d.dataset.questPath))d.open=true;});
 }
 
 function renderSummary() {
@@ -205,23 +208,23 @@ function renderTab(tab) {
 }
 
 function renderQuests() {
-  const dm = state.me.role === 'dm';
-  const systems = state.atlas?.systems || [];
-  const quests = state.quests || [];
-  const groups = new Map();
-  for (const q of quests) {
-    const sys = systems[q.systemIndex];
-    if (!sys || (!dm && sys.revealed !== true)) continue;
-    const planet = sys.planets?.[q.planetIndex];
-    if (!planet || (!dm && planet.revealed !== true)) continue;
-    const key = `${q.systemIndex}:${q.planetIndex}`;
-    if (!groups.has(key)) groups.set(key, {sys,planet,quests:[]});
-    groups.get(key).quests.push(q);
-  }
-  const available = systems.flatMap((sys,si) => (sys.planets||[]).map((planet,pi) => ({sys,si,planet,pi})).filter(x=>x.planet.hab===true));
-  const creator = dm ? `<article class="card wide"><h3>DM Quest Workshop</h3><p class="subtle">Create a custom quest and reward for a habitable planet. New quests are hidden from players.</p><button data-action="quest-create">+ Create Custom Quest</button></article>` : '';
-  const content = [...groups.values()].map(({sys,planet,quests:items})=>`<article class="card wide"><h3>${escapeHtml(sys.name)} → ${escapeHtml(planet.name)} <span class="tag">${items.length} quests</span></h3><div class="list">${items.map(q=>`<div class="list-item"><div class="row"><strong>${escapeHtml(q.title)}</strong><span class="tag">${q.scope==='planet'?'Planet only':q.scope==='system'?'System only':'Planet + System'}</span></div><p>${escapeHtml(q.hook)}</p><p class="subtle"><b>Objective:</b> ${escapeHtml(q.objective||q.hook)}<br><b>Reward:</b> ${escapeHtml(q.reward)}<br><b>Status:</b> ${escapeHtml(q.status||'Available')}</p>${dm?`<div class="row"><button class="compact" data-action="quest-visibility" data-id="${escapeHtml(q.id)}">${q.visible?'Hide from players':'Reveal to players'}</button><button class="compact ghost" data-action="quest-status" data-id="${escapeHtml(q.id)}">Change status</button>${q.custom?`<button class="compact ghost" data-action="quest-edit" data-id="${escapeHtml(q.id)}">Edit</button><button class="compact ghost" data-action="quest-delete" data-id="${escapeHtml(q.id)}">Delete</button>`:''}</div>`:''}</div>`).join('')}</div></article>`).join('');
-  return `<div class="content-grid">${creator}${content || `<article class="card wide">${empty(dm?'No quests yet. Open the DM Universe Map once to synchronize the atlas, then return here.':'No quests have been revealed yet.')}</article>`}</div>`;
+  const dm=state.me.role==='dm',systems=state.atlas?.systems||[],quests=state.quests||[];
+  const questCard=q=>`<details class="quest-leaf"><summary>${escapeHtml(q.title)} <span class="tag">${q.status||'Available'}</span></summary><div class="quest-body"><p>${escapeHtml(q.hook)}</p><p><b>Objective:</b> ${escapeHtml(q.objective||q.hook)}</p><p><b>Reward:</b> ${escapeHtml(q.reward)}</p>${dm?`<div class="row"><button class="compact" data-action="quest-visibility" data-id="${escapeHtml(q.id)}">${q.visible?'Hide':'Reveal'}</button><button class="compact ghost" data-action="quest-status" data-id="${escapeHtml(q.id)}">Status</button>${q.custom?`<button class="compact ghost" data-action="quest-edit" data-id="${escapeHtml(q.id)}">Edit</button><button class="compact ghost" data-action="quest-delete" data-id="${escapeHtml(q.id)}">Delete</button>`:''}</div>`:''}</div></details>`;
+  const groups=systems.map((sys,si)=>{
+    if(!dm&&!sys.revealed)return '';
+    const qs=quests.filter(q=>q.systemIndex===si);
+    if(!qs.length)return '';
+    const systemQs=qs.filter(q=>q.scope==='system');
+    const planetGroups=(sys.planets||[]).map((planet,pi)=>{
+      if(!dm&&!planet.revealed)return '';
+      const pq=qs.filter(q=>q.planetIndex===pi&&q.scope!=='system');
+      if(!pq.length)return '';
+      const only=pq.filter(q=>q.scope==='planet'),linked=pq.filter(q=>q.scope==='linked');
+      return `<details class="quest-branch quest-planet"><summary>🪐 ${escapeHtml(planet.name)} <span class="tag">${pq.length}</span></summary><div class="quest-nested">${only.length?`<details class="quest-branch"><summary>Planet quests (${only.length})</summary><div class="quest-nested">${only.map(questCard).join('')}</div></details>`:''}${linked.length?`<details class="quest-branch"><summary>Planet + system quests (${linked.length})</summary><div class="quest-nested">${linked.map(questCard).join('')}</div></details>`:''}</div></details>`;
+    }).join('');
+    return `<details class="quest-branch quest-system"><summary>✦ ${escapeHtml(sys.name)} <span class="tag">${qs.length} quests</span></summary><div class="quest-nested">${systemQs.length?`<details class="quest-branch"><summary>System quests (${systemQs.length})</summary><div class="quest-nested">${systemQs.map(questCard).join('')}</div></details>`:''}${planetGroups}</div></details>`;
+  }).join('');
+  return `<div class="content-grid"><article class="card wide"><h3>Quest Journal</h3><p class="subtle">Use the arrows to expand systems, system quests, planets, quest groups, and individual quests independently.</p>${dm?`<button data-action="quest-create">+ Create Custom Quest</button>`:''}<div class="quest-tree">${groups||empty(dm?'Open DM Universe Map once to synchronize habitable planets.':'No revealed quests yet.')}</div></article></div>`;
 }
 
 function renderOverview() {
@@ -793,24 +796,18 @@ contentEl.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const kind = button.dataset.action, id = button.dataset.id, enemyId = button.dataset.enemy, droneId = button.dataset.drone, weaponId = button.dataset.weapon, systemId = button.dataset.system, templateId = button.dataset.template;
-  if (kind.startsWith('quest-')) {
-    const q = (state.quests||[]).find(x=>x.id===id);
-    if (kind === 'quest-visibility' && q) await action('questUpdate',{id,visible:!q.visible});
-    if (kind === 'quest-status' && q) {
-      const values = await modalFields('Quest status',[{name:'status',label:'Status',type:'select',options:['Available','Active','Completed','Failed'],value:q.status||'Available'}]);
-      if (values) await action('questUpdate',{id,status:values.status});
-    }
-    if (kind === 'quest-create') {
+  if(kind.startsWith('quest-')) {
+    const q=(state.quests||[]).find(q=>q.id===id);
+    if(kind==='quest-visibility'&&q)await action('questUpdate',{id,visible:!q.visible});
+    if(kind==='quest-status'&&q){const v=await modalFields('Quest status',[{name:'status',label:'Status',type:'select',options:['Available','Active','Completed','Failed'],value:q.status}]);if(v)await action('questUpdate',{id,status:v.status});}
+    if(kind==='quest-create'){
       const locations=(state.atlas?.systems||[]).flatMap((sys,si)=>(sys.planets||[]).map((p,pi)=>({value:`${si}:${pi}`,label:`${sys.name} / ${p.name}`,hab:p.hab})).filter(x=>x.hab));
-      if (!locations.length) { showMessage(appMessage,'No habitable planets are synchronized yet. Open DM Universe Map first.','error'); return; }
-      const values=await modalFields('Create custom quest',[{name:'location',label:'System / Planet',type:'select',options:locations},{name:'scope',label:'Quest location',type:'select',options:[{value:'planet',label:'Planet only'},{value:'system',label:'System only'},{value:'linked',label:'Planet + System'}]},{name:'title',label:'Quest title'},{name:'hook',label:'Quest description'},{name:'reward',label:'Reward'}]);
-      if (values) { const [systemIndex,planetIndex]=values.location.split(':').map(Number); await action('questCreate',{...values,systemIndex,planetIndex}); }
+      if(!locations.length){showMessage(appMessage,'Open DM Universe Map first to synchronize planets.','error');return;}
+      const v=await modalFields('Create custom quest',[{name:'location',label:'System / Planet',type:'select',options:locations},{name:'scope',label:'Location type',type:'select',options:[{value:'planet',label:'Planet only'},{value:'system',label:'System only'},{value:'linked',label:'Planet + System'}]},{name:'title',label:'Title'},{name:'hook',label:'Quest description'},{name:'reward',label:'Reward'}]);
+      if(v){const [systemIndex,planetIndex]=v.location.split(':').map(Number);await action('questCreate',{...v,systemIndex,planetIndex});}
     }
-    if (kind === 'quest-edit' && q) {
-      const values=await modalFields('Edit custom quest',[{name:'title',label:'Quest title',value:q.title},{name:'hook',label:'Quest description',value:q.hook},{name:'reward',label:'Reward',value:q.reward}]);
-      if (values) await action('questEdit',{id,...values});
-    }
-    if (kind === 'quest-delete' && q && confirm(`Delete ${q.title}?`)) await action('questDelete',{id});
+    if(kind==='quest-edit'&&q){const v=await modalFields('Edit quest',[{name:'title',label:'Title',value:q.title},{name:'hook',label:'Description',value:q.hook},{name:'reward',label:'Reward',value:q.reward}]);if(v)await action('questEdit',{id,...v});}
+    if(kind==='quest-delete'&&q&&confirm(`Delete ${q.title}?`))await action('questDelete',{id});
     return;
   }
   if (kind === 'pilot-show-universe') { await action('atlasMapView', {view:'universe'}); return; }
