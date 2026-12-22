@@ -501,7 +501,7 @@ test('full UI exposes Hull and Shield AC, Evasion rules, and upgrade AC fields',
   assert.match(app, /Evasive Action adds \+1 AC at speed 1–4 and \+2 AC at speed 5–8/);
   assert.match(app, /Armor Class bonus/);
   assert.match(index, /Console v6\.15\.0/);
-  assert.match(worker, /spelljammer-v6150-quest-journal/);
+  assert.match(worker, /spelljammer-v6150-pilot-navigation-player-display/);
 });
 
 test('every default player system owns an independent upgrade list', () => {

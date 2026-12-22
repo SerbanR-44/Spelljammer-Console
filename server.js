@@ -7,8 +7,6 @@ const crypto = require('crypto');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const rooms = new Map();
-const QUEST_BANK = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'quest-bank.json'), 'utf8'));
-
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROLES = ['captain', 'pilot', 'gunner', 'engineer', 'lookout', 'drone_controller', 'crew'];
 const MANEUVER_MODIFIERS = {
@@ -50,6 +48,37 @@ function defaultSystems() {
     { id: id('sys'), name: 'Life Support', current: 50, max: 50, upgrades: [] },
     { id: id('sys'), name: 'Hull Structure', current: 60, max: 60, baseAc: 15, upgrades: [] }
   ];
+}
+
+const QUEST_TEMPLATES = [
+ ['planet','The Vanished Surveyors','Find a missing survey team beyond the settled frontier.','Recover the survey log and escort any survivors.','Rare minerals and 300 gp'],
+ ['planet','The Silent Village','Investigate a settlement that stopped answering magical messages.','Discover the cause and restore communication.','500 gp and local favor'],
+ ['planet','Roots of the Old World','Track a strange growth threatening farms and water supplies.','Identify its origin and contain it.','Healing herbs and 350 gp'],
+ ['planet','The Broken Oath','Settle a dispute between rival planetary guilds.','Find evidence and negotiate a durable agreement.','Guild access and 400 gp'],
+ ['planet','The Sunken Vault','Explore a newly exposed ancient vault.','Retrieve its map without triggering the wards.','Arcane component and 450 gp'],
+ ['planet','The Beast Below','Protect travelers from a creature displaced by mining.','Resolve the threat and identify its habitat.','500 gp and crafted hide'],
+ ['planet','The False Heir','Unmask an impostor influencing the local governor.','Find proof and protect a witness.','600 gp and political contact'],
+ ['planet','The Ember Harvest','Secure an endangered alchemical harvest before a storm.','Gather samples and return them safely.','Rare reagents and 300 gp'],
+ ['system','The Ghost Beacon','Trace a distress signal from a drifting vessel.','Board the ship and recover its flight recorder.','Salvage rights and 450 gp'],
+ ['system','Corsair Intercept','Stop raiders targeting merchant ships in the system.','Locate the raider route and protect a convoy.','700 gp and trade reputation'],
+ ['system','The Shattered Ring','Navigate dangerous debris surrounding an orbital ruin.','Retrieve the sealed navigation core.','Ship parts and 500 gp'],
+ ['system','The Stolen Cargo','Find a cargo pod stolen during a transfer in orbit.','Follow the transponder and recover the cargo.','550 gp'],
+ ['system','A Star Gone Quiet','Investigate an abandoned orbital research station.','Restore its power and extract the research.','Magical charts and 600 gp'],
+ ['linked','The Smuggler’s Trail','Follow contraband from a planetary port to a hidden orbital cache.','Identify the supplier on the planet and seize the cache in space.','750 gp and merchant favor'],
+ ['linked','The Falling Star','Investigate strange fragments falling on inhabited land.','Study the impact site and intercept the source in orbit.','Meteoric metal and 800 gp']
+];
+function seedQuests(state) {
+  if (!Array.isArray(state.quests)) state.quests = [];
+  (state.atlas?.systems || []).forEach((system, si) => {
+    const habitable = (system.planets || []).map((planet, pi) => ({planet,pi})).filter(({planet}) => planet.hab === true);
+    if (!habitable.length) return;
+    QUEST_TEMPLATES.forEach(([scope,title,hook,objective,reward],ti) => {
+      const qid = `atlas-${si}-${ti}`;
+      if (state.quests.some(q => q.id === qid)) return;
+      const target = habitable[ti % habitable.length];
+      state.quests.push({id:qid,systemIndex:si,planetIndex:target.pi,scope,title,hook: `${hook} (${system.name}, ${target.planet.name})`,objective,reward,visible:false,status:'Available',custom:false});
+    });
+  });
 }
 
 function defaultState(shipName = 'The Astral Wren') {
@@ -361,11 +390,11 @@ function stateFor(room, session) {
       if (!s.revealed) return { name: 'Undiscovered', revealed: false, planets: [], locations: [], events: [] };
       return { ...s, feature: undefined, locations: (s.locations || []).filter(l => l.revealed), events: (s.events || []).filter(e => e.revealed), planets: (s.planets || []).map(p => p.revealed ? { ...p, feature: undefined, moons: (p.moons || []).filter(m => m.revealed), locations: (p.locations || []).filter(l => l.revealed), events: (p.events || []).filter(e => e.revealed) } : { name: 'Undiscovered', revealed: false, locations: [], events: [] }) };
     }) },
+    quests: (state.quests || []).filter(q => isDm || q.visible).map(q => isDm ? q : ({...q, custom:undefined})),
     enemies: isDm ? state.enemies : state.enemies.map(e => sanitizeEnemyForPlayer(e, session.role)),
     drones: state.drones.map(drone => ({ ...droneView(drone, session), initiative: state.combatTracker.initiatives[drone.id] ?? null })),
     dronePresets: isDm ? state.dronePresets : [],
     templates: isDm ? state.templates : [],
-    quests: isDm ? (state.quests || []) : (state.quests || []).filter(q => q.revealed && state.atlas?.systems?.[q.systemIndex]?.revealed && (q.planetIndex === null || state.atlas.systems[q.systemIndex].planets?.[q.planetIndex]?.revealed)).map(q => ({id:q.id,systemIndex:q.systemIndex,planetIndex:q.planetIndex,scope:q.scope,title:q.title,description:q.description,reward:q.reward,status:q.status})),
     upgradeLibrary: isDm ? state.upgradeLibrary : [],
     orders: state.orders.filter(o => isDm || session.role === 'captain' || o.toSession === session.id || o.toRole === session.role),
     log: state.log.slice(-100),
@@ -674,8 +703,9 @@ function normalizeCombatTracker(raw = {}, enemies = [], drones = []) {
 function migrateState(raw, fallbackName) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid save file.');
   const fresh = defaultState(raw.ship?.name || fallbackName);
-  fresh.quests = Array.isArray(raw.quests) ? raw.quests.slice(0,5000).map(q => ({id:text(q.id,100),systemIndex:Number(q.systemIndex),planetIndex:q.planetIndex===null?null:Number(q.planetIndex),scope:text(q.scope,20),title:text(q.title,120),description:text(q.description,2000),reward:text(q.reward,300),status:['Available','Active','Completed'].includes(q.status)?q.status:'Available',revealed:Boolean(q.revealed),custom:Boolean(q.custom)})) : [];
   fresh.atlas = raw.atlas && Array.isArray(raw.atlas.systems) ? raw.atlas : fresh.atlas;
+  fresh.quests = Array.isArray(raw.quests) ? raw.quests.slice(0, 5000) : [];
+  seedQuests(fresh);
   const ship = raw.ship || {};
   const sourceShieldMax = typeof ship.shields === 'number' ? (ship.shieldsMax ?? ship.shields) : (ship.shields?.max ?? fresh.ship.shields.max);
   const sourceShieldCurrent = typeof ship.shields === 'number' ? ship.shields : (ship.shields?.current ?? fresh.ship.shields.current);
@@ -722,55 +752,51 @@ function migrateState(raw, fallbackName) {
 function handleAction(room, session, type, payload = {}) {
   const state = room.state;
   switch (type) {
+    case 'questUpdate': {
+      requireDm(session);
+      const quest = (state.quests || []).find(q => q.id === payload.id);
+      if (!quest) throw new Error('Quest not found.');
+      if (typeof payload.visible === 'boolean') quest.visible = payload.visible;
+      if (['Available','Active','Completed','Failed'].includes(payload.status)) quest.status = payload.status;
+      break;
+    }
+    case 'questCreate': {
+      requireDm(session);
+      const si = Number(payload.systemIndex), pi = Number(payload.planetIndex);
+      const sys = state.atlas?.systems?.[si];
+      if (!sys || !sys.planets?.[pi]?.hab) throw new Error('Select a habitable planet.');
+      if ((state.quests || []).length >= 5000) throw new Error('Quest limit reached.');
+      const title = text(payload.title,100), hook = text(payload.hook,2000), reward = text(payload.reward,500);
+      if (!title || !hook || !reward) throw new Error('Title, quest and reward are required.');
+      const scope = ['planet','system','linked'].includes(payload.scope) ? payload.scope : 'planet';
+      state.quests.push({id:id('quest'),systemIndex:si,planetIndex:pi,scope,title,hook,objective:hook,reward,visible:false,status:'Available',custom:true});
+      break;
+    }
+    case 'questEdit': {
+      requireDm(session);
+      const quest = (state.quests || []).find(q => q.id === payload.id && q.custom);
+      if (!quest) throw new Error('Custom quest not found.');
+      const title=text(payload.title,100), hook=text(payload.hook,2000), reward=text(payload.reward,500);
+      if (!title || !hook || !reward) throw new Error('Title, quest and reward are required.');
+      quest.title=title; quest.hook=hook; quest.objective=hook; quest.reward=reward;
+      break;
+    }
+    case 'questDelete': {
+      requireDm(session);
+      if (!(state.quests || []).some(q => q.id === payload.id && q.custom)) throw new Error('Custom quest not found.');
+      state.quests=state.quests.filter(q => q.id !== payload.id);
+      break;
+    }
     case 'atlasUpdate': {
       requireDm(session);
       if (!Array.isArray(payload.systems) || payload.systems.length < 48 || payload.systems.length > 200 || JSON.stringify(payload.systems).length > 600000) throw new Error('Invalid atlas.');
       const systems = payload.systems;
       if (!systems.every(s => s && typeof s.name === 'string' && s.name.length <= 100 && Number.isFinite(s.x) && Number.isFinite(s.y) && s.x >= 0 && s.x <= 100 && s.y >= 0 && s.y <= 100 && Array.isArray(s.planets) && s.planets.length >= 0 && s.planets.length <= 4 && (!s.celestialType || ['star','blackhole','nebula'].includes(s.celestialType)) && (s.celestialType !== 'nebula' || s.planets.length === 0) && (!s.stars || (Array.isArray(s.stars) && s.stars.length <= 3 && s.stars.every(c => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c)))) && s.planets.every(p => p && typeof p.name === 'string' && (!p.moons || (Array.isArray(p.moons) && p.moons.length <= 8 && p.moons.every(m => m && typeof m.name === 'string' && m.name.length <= 60)))))) throw new Error('Invalid atlas system.');
       state.atlas = { systems: structuredClone(systems), revision: (state.atlas?.revision || 0) + 1 };
-          const existingQuestIds = new Set((state.quests || []).map(q => q.id));
-        for (const template of QUEST_BANK) {
-          const sys = systems[template.slot];
-          const hab = (sys?.planets || []).map((p,i) => ({p,i})).filter(x => x.p.hab === true);
-          if (!hab.length || existingQuestIds.has(template.id)) continue;
-          const pi = template.scope === 'system' ? null : hab[(Number(template.id.slice(-2))-1) % hab.length].i;
-          state.quests.push({id:template.id,systemIndex:template.slot,planetIndex:pi,scope:template.scope,title:template.title,description:template.description,reward:template.reward,status:'Available',revealed:false,custom:false});
-        }
-    if (!systems[state.ship.navigation.system]?.planets[state.ship.navigation.planet] && state.ship.navigation.planet !== null) state.ship.navigation.planet = null;
+      seedQuests(state);
+      if (!systems[state.ship.navigation.system]?.planets[state.ship.navigation.planet] && state.ship.navigation.planet !== null) state.ship.navigation.planet = null;
       break;
     }
-      case 'dmQuestUpsert': {
-        requireDm(session);
-        const si=Number(payload.systemIndex), pi=payload.planetIndex===null?null:Number(payload.planetIndex);
-        const system=state.atlas?.systems?.[si];
-        if (!Number.isInteger(si) || !system || !(system.planets||[]).some(p=>p.hab===true)) throw new Error('Select a system with a habitable planet.');
-        if (pi!==null && (!Number.isInteger(pi) || !system.planets?.[pi]?.hab)) throw new Error('Select a habitable planet.');
-        const existing=(state.quests||[]).find(q=>q.id===payload.id);
-        if (existing && !existing.custom) throw new Error('Built-in quests cannot be overwritten.');
-        const title=text(payload.title,120), description=text(payload.description,2000), reward=text(payload.reward,300);
-        if (!title || !description) throw new Error('Quest title and description are required.');
-        const quest={id:existing?.id||id('quest'),systemIndex:si,planetIndex:pi,scope:pi===null?'system':'planet',title,description,reward,status:existing?.status||'Available',revealed:existing?.revealed||false,custom:true};
-        if(existing) Object.assign(existing,quest); else state.quests.push(quest);
-        break;
-      }
-      case 'dmQuestUpdate': {
-        requireDm(session);
-        const quest=(state.quests||[]).find(q=>q.id===payload.id);
-        if(!quest) throw new Error('Quest not found.');
-        if(payload.revealed!==undefined) quest.revealed=Boolean(payload.revealed);
-        if(payload.status!==undefined) {
-          if(!['Available','Active','Completed'].includes(payload.status)) throw new Error('Invalid quest status.');
-          quest.status=payload.status;
-        }
-        break;
-      }
-      case 'dmQuestDelete': {
-        requireDm(session);
-        const quest=(state.quests||[]).find(q=>q.id===payload.id);
-        if(!quest?.custom) throw new Error('Only custom quests can be deleted.');
-        state.quests=state.quests.filter(q=>q.id!==quest.id);
-        break;
-      }
     case 'atlasFuel': {
       if (session.role !== 'dm') throw new Error('DM access required.');
       const n = state.ship.navigation;
@@ -1558,15 +1584,11 @@ function handleAction(room, session, type, payload = {}) {
       requireDm(session);
       const upgradeLibrary = state.upgradeLibrary.map(preset => normalizeUpgradePreset(preset, preset));
       const templates = state.templates.map(template => normalizeTemplate(template, template));
-      const preservedQuests = structuredClone(state.quests || []);
-    const preservedAtlas = structuredClone(state.atlas);
-    const dronePresets = state.dronePresets.map(preset => normalizeDronePreset(preset, preset));
+      const dronePresets = state.dronePresets.map(preset => normalizeDronePreset(preset, preset));
       room.state = defaultState(payload.shipName || state.ship.name);
       room.state.upgradeLibrary = upgradeLibrary;
       room.state.templates = templates;
       room.state.dronePresets = dronePresets;
-    room.state.quests = preservedQuests;
-    room.state.atlas = preservedAtlas;
       log(room, 'DM started a new encounter.');
       break;
     }
